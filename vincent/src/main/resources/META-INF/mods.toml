@@ -1,0 +1,20 @@
+modLoader="javafml"
+loaderVersion="[47,)"
+license="All Rights Reserved"
+[[mods]]
+modId="vincent"
+version="${mod_version}"
+displayName="Vincent - AI Teammate"
+description='''An AI teammate for single player. He chats, mines, crafts, fights, builds and reads the guide books of your mods.'''
+[[dependencies.vincent]]
+    modId="forge"
+    mandatory=true
+    versionRange="[47,)"
+    ordering="NONE"
+    side="BOTH"
+[[dependencies.vincent]]
+    modId="minecraft"
+    mandatory=true
+    versionRange="[1.20.1,1.21)"
+    ordering="NONE"
+    side="BOTH"

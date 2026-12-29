@@ -1,0 +1,24 @@
+plugins { id 'net.minecraftforge.gradle' version '[6.0,6.2)' }
+version = mod_version
+group = 'vincent'
+base { archivesName = 'vincent-1.20.1' }
+java.toolchain.languageVersion = JavaLanguageVersion.of(17)
+minecraft {
+    mappings channel: 'official', version: '1.20.1'
+    copyIdeResources = true
+    accessTransformer = file('src/main/resources/META-INF/accesstransformer.cfg')
+    runs {
+        configureEach {
+            workingDirectory project.file('run')
+            property 'forge.logging.console.level', 'info'
+            if (project.hasProperty('selftest')) property 'vincent.selftest', project.property('selftest')
+            mods { vincent { source sourceSets.main } }
+        }
+        client {}
+        server { args '--nogui' }
+    }
+}
+dependencies { minecraft 'net.minecraftforge:forge:1.20.1-47.4.0' }
+processResources { inputs.property 'v', version; filesMatching('META-INF/mods.toml') { expand mod_version: version } }
+jar { if (!project.hasProperty('withTests')) exclude 'vincent/test/**', 'vincent/TestHook*'; finalizedBy 'reobfJar' }
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
