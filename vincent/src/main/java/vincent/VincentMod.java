@@ -40,7 +40,7 @@ public final class VincentMod {
     static {
         ForgeConfigSpec.Builder c = new ForgeConfigSpec.Builder();
         OLLAMA_URL = c.comment("Where Ollama is running").define("ollamaUrl", "http://127.0.0.1:11434");
-        MODEL = c.comment("Ollama model. Bigger is smarter but needs more video memory: qwen3.5:2b (2.7 GB), qwen3.5:4b (3.3 GB), qwen3.5:9b (6.6 GB)").define("model", "qwen3.5:4b");
+        MODEL = c.comment("Ollama model. Bigger is smarter but needs more video memory: qwen3.5:2b (2.7 GB), qwen3.5:4b (3.3 GB), qwen3.5:9b (6.6 GB). Change it in game with /vincent brain model <name>").define("model", "qwen3.5:9b");
         CONTEXT = c.comment("How much text the model can look at at once (tokens)").defineInRange("contextTokens", 4096, 2048, 32768);
         TALK = c.comment("How talkative Vincent is by himself: 0 = only answers, 1 = normal, 2 = chatty").defineInRange("talkative", 1.0, 0, 2);
         LEASH = c.comment("How far Vincent may wander from you when he plays on his own (blocks)").defineInRange("leash", 64, 16, 256);
@@ -52,6 +52,14 @@ public final class VincentMod {
         WIKIS = c.comment("Wikis to search (the api.php address of any MediaWiki)").defineList("wikis", List.of("https://minecraft.wiki/api.php", "https://ftb.fandom.com/api.php"), o -> o instanceof String s && s.startsWith("https://"));
         SPEC = c.build();
     }
+
+    /** Background work. The threads need the game's class loader, or mod classes cannot be found from them. */
+    static final java.util.concurrent.ExecutorService POOL = java.util.concurrent.Executors.newCachedThreadPool(r -> {
+        Thread t = new Thread(r, "Vincent");
+        t.setDaemon(true);
+        t.setContextClassLoader(VincentMod.class.getClassLoader());
+        return t;
+    });
 
     static MinecraftServer server;
     static Vincent vincent;
@@ -81,7 +89,7 @@ public final class VincentMod {
         brain.memory = Memory.load(dir);
         brain.library.load();
         Brain b = brain;
-        CompletableFuture.runAsync(() -> { try { b.guides.load(dir); } catch (Throwable t) { LOG.error("Reading the mod guides failed", t); } });
+        CompletableFuture.runAsync(() -> { try { b.guides.load(dir); } catch (Throwable t) { LOG.error("Reading the mod guides failed", t); } }, POOL);
         b.check(null);
     }
 
@@ -148,7 +156,7 @@ public final class VincentMod {
         ServerPlayer p = e.getPlayer();
         String text = e.getRawText();
         // The event comes before the message is shown; answering a moment later keeps the chat in order.
-        onServer(() -> heard.add(new Heard(p, text, server.getTickCount() + 12)));
+        onServer(() -> { brain.looked = Machines.looked(p); heard.add(new Heard(p, text, server.getTickCount() + 12)); });
     }
 
     @SubscribeEvent public void death(LivingDeathEvent e) {
@@ -197,6 +205,11 @@ public final class VincentMod {
             .then(Commands.literal("study").executes(c -> tell(c.getSource(), brain.cram())))
             .then(Commands.literal("forget").executes(c -> { brain.memory.facts.clear(); brain.memory.diary.clear(); brain.memory.chat.clear(); brain.memory.save(); return tell(c.getSource(), "Vincent forgot your conversations."); }))
             .then(Commands.literal("brain").executes(c -> { brain.check(c.getSource().getPlayer()); return tell(c.getSource(), "Checking Ollama..."); })
+                .then(Commands.literal("model").then(Commands.argument("name", StringArgumentType.greedyString()).executes(c -> {
+                    MODEL.set(StringArgumentType.getString(c, "name").trim());
+                    if (c.getSource().getPlayer() != null) brain.download(c.getSource().getPlayer());
+                    return 1;
+                })))
                 .then(Commands.literal("download").executes(c -> { if (c.getSource().getPlayer() != null) brain.download(c.getSource().getPlayer()); return 1; }))));
     }
 

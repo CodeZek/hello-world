@@ -14,7 +14,7 @@ import java.util.concurrent.CompletableFuture;
 final class Web {
     record Hit(String source, String title, String text) {}
 
-    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).followRedirects(HttpClient.Redirect.NORMAL).build();
+    private final HttpClient http = HttpClient.newBuilder().executor(VincentMod.POOL).connectTimeout(Duration.ofSeconds(5)).followRedirects(HttpClient.Redirect.NORMAL).build();
 
     /** Never fails; returns an empty list if nothing useful was found. */
     CompletableFuture<List<Hit>> lookup(String term, boolean isMod) {

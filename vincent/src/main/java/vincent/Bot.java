@@ -79,8 +79,10 @@ public final class Bot {
         v.setShiftKeyDown(false);
         v.setSprinting(false);
         dugThisTick = false;
+        if (held != null && --holdFor <= 0) release();
         try {
             if (v.isSleeping()) { if (!shouldSleep()) v.stopSleepInBed(true, true); return; }
+            if (Powers.ON && ticks % 200 == 0) { String up = Powers.upgrade(v); if (up != null) VincentMod.brain.event("You unlocked a new power: " + up + ".", 1, "Ooh, I unlocked " + up + "!"); }
             if (ticks % 40 == 0) { inv.wearBestArmor(); if (inv.freeSlots() < 4) inv.dropJunk(); }
             if (!reflexes()) work();
         } catch (Exception e) {
@@ -90,8 +92,18 @@ public final class Bot {
         if (!dugThisTick && digging != null) stopDigging();
     }
 
+    /** Until when he stays on the ground after being told to land. */
+    int walkUntil;
+
     private void work() {
         ServerPlayer owner = owner();
+        if (!(task instanceof Task.Fly) && Powers.flying(v)) {
+            // Nothing to fly for any more: come down first.
+            Powers.steer(v, false, false);
+            v.setShiftKeyDown(true);
+            if (!v.level().noCollision(v, v.getBoundingBox().move(0, -1.6, 0))) { Powers.fly(v, false); v.fallDistance = 0; }
+            return;
+        }
         if (task != null) {
             if (!taskFromOwner && owner != null && (owner.level() != v.level() || owner.distanceTo(v) > VincentMod.LEASH.get() * 2)) {
                 progress.failed(taskNote);
@@ -111,6 +123,7 @@ public final class Bot {
         if (owner != null && shouldSleep() && owner.isSleeping() && goToBed()) return;
         boolean far = owner != null && (owner.level() != v.level() || owner.distanceTo(v) > (mode == Mode.FREE ? VincentMod.LEASH.get() : 6));
         if (mode == Mode.STAY || owner == null) { glance(owner); return; }
+        if (Powers.ON && v.tickCount > walkUntil && (mode == Mode.FOLLOW || far) && owner.level() == v.level() && Powers.canFly(v) && (Powers.flying(owner) || owner.getAbilities().flying || owner.distanceTo(v) > 24)) { start(new Task.Fly(this, null), "fly after your friend", false); return; }
         if (mode == Mode.FOLLOW || far || follow.busy) { follow.run(); return; }
         if (badNight()) { start(new Task.Shelter(this), "hide until morning", false); return; }
         if (lostStuff != null && !v.level().isNight()) { recover(); return; }
@@ -149,7 +162,7 @@ public final class Bot {
         VincentMod.LOG.info("Vincent starts: {}", note);
     }
 
-    public void endTaskQuietly() { task = null; taskNote = ""; nav.reset(); follow.busy = false; idle = 0; }
+    public void endTaskQuietly() { release(); if (Powers.flying(v)) Powers.steer(v, false, false); task = null; taskNote = ""; nav.reset(); follow.busy = false; idle = 0; }
 
     private void endTask(boolean ok, String why) {
         String note = taskNote;
@@ -211,10 +224,12 @@ public final class Bot {
     /** Chase and hit; returns true once the target is gone. */
     boolean attack(LivingEntity e) {
         cannotReach = false;
+        if (Powers.flying(v)) Powers.steer(v, e.distanceTo(v) > 3 && held == null, v.horizontalCollision);
         if (!e.isAlive() || e.isRemoved()) return true;
         inv.holdWeapon();
         double d = Math.sqrt(e.getBoundingBox().distanceToSqr(v.getEyePosition()));
         boolean guard = v.getOffhandItem().getItem() instanceof net.minecraft.world.item.ShieldItem && d > 3.2 && d < 16 && e instanceof net.minecraft.world.entity.monster.RangedAttackMob && v.hasLineOfSight(e);
+        if (d < 24 && blast(e, d)) return false;
         if (guard && !v.isUsingItem()) v.startUsingItem(InteractionHand.OFF_HAND);
         else if (!guard && v.isUsingItem()) v.stopUsingItem();
         if (d < 5 && v.hasLineOfSight(e)) {
@@ -292,27 +307,45 @@ public final class Bot {
 
     void lookAround() { aroundAt = -1000; }
 
-    /** What an item costs from here: things that grow or lie nearby are cheap, others need a trip. */
+    private final java.util.Map<net.minecraft.world.item.Item, Double> costs = new java.util.HashMap<>();
+    private java.util.Set<net.minecraft.world.item.Item> bag = java.util.Set.of();
+    private int costsAt = -1000, costTick;
+    private long costTime;
+
+    /**
+     * What an item costs from here: things that grow or lie nearby are cheap, others need a trip. Every item is worked out once and
+     * kept for two seconds, and there is a time limit per tick, because big modpacks have recipes that lead everywhere.
+     */
     double costHere(net.minecraft.world.item.Item i, int depth) {
-        if (inv.count(i) > 0) return 0.1;
+        if (ticks - costsAt > 40) {
+            costsAt = ticks;
+            costs.clear();
+            bag = new java.util.HashSet<>();
+            for (ItemStack s : inv.all()) if (!s.isEmpty()) bag.add(s.getItem());
+        }
+        if (bag.contains(i)) return 0.1;
+        Double known = costs.get(i);
+        if (known != null) return known;
         Knowledge k = VincentMod.know;
         double c = k.costOf(i);
-        if (c >= 1e8 || depth > 3) return c;
+        if (costTick != ticks) { costTick = ticks; costTime = System.nanoTime(); }
+        if (c >= 1e8 || depth > 3 || System.nanoTime() - costTime > 8_000_000L) return c;
+        costs.put(i, c); // also stops loops such as ingot - block - ingot
         double best = 1e9;
         var src = k.sources.getOrDefault(i, java.util.List.of()).stream().filter(b -> k.usable(i, b)).toList();
         if (!src.isEmpty()) best = k.sourceCost(i) * (src.stream().anyMatch(around()::contains) ? 1 : 4);
         if (k.mobs.containsKey(i)) best = Math.min(best, k.sourceCost(i));
-        for (Knowledge.Rec r : k.recipes.getOrDefault(i, java.util.List.of())) {
-            double sum = r.kind() == Knowledge.Kind.SMELT ? 3 : 1;
-            java.util.Map<Object, Double> seen = new java.util.HashMap<>();
-            for (var g : r.in()) sum += seen.computeIfAbsent(g, x -> {
+        for (var set : java.util.List.of(k.recipes, k.machines)) for (Knowledge.Rec r : set.getOrDefault(i, java.util.List.of())) {
+            double sum = r.kind() == Knowledge.Kind.SMELT ? 3 : r.kind() == Knowledge.Kind.MACHINE ? 60 : 1;
+            for (var g : r.in()) {
                 double m = 1e9;
                 ItemStack[] opts = g.getItems();
-                for (int n = 0; n < opts.length && n < 40; n++) if (!opts[n].is(i)) m = Math.min(m, costHere(opts[n].getItem(), depth + 1));
-                return m;
-            });
+                for (int n = 0; n < opts.length && n < 24; n++) if (!opts[n].is(i)) m = Math.min(m, costHere(opts[n].getItem(), depth + 1));
+                sum += m;
+            }
             best = Math.min(best, sum / r.count());
         }
+        costs.put(i, best);
         return best;
     }
 
@@ -376,6 +409,54 @@ public final class Bot {
         if (digging != null) v.level().destroyBlockProgress(v.getId(), digging, -1);
         digging = null;
         digProgress = 0;
+    }
+
+    void emptyHand() {
+        if (v.getMainHandItem().isEmpty()) return;
+        for (int i = 0; i < 9; i++) if (inv.raw().items.get(i).isEmpty()) { inv.raw().selected = i; return; }
+        int free = inv.raw().getFreeSlot();
+        if (free >= 0) { inv.raw().items.set(free, v.getMainHandItem()); inv.raw().items.set(inv.raw().selected, ItemStack.EMPTY); }
+    }
+
+    // ---- superpowers ----
+
+    private Powers.Power held;
+    private int holdFor, powerPause;
+
+    /** Use a power; held ones are released after a while. */
+    void use(Powers.Power p, int ticks) {
+        release();
+        if (p.emptyHand()) emptyHand();
+        Powers.press(v, p, true);
+        if (p.press() == Powers.Press.HOLD || p.press() == Powers.Press.TOGGLE && p.offensive()) { held = p; holdFor = ticks; }
+        else Powers.press(v, p, false);
+    }
+
+    void release() {
+        if (held == null) return;
+        // A toggle is switched off by pressing it again.
+        if (held.press() == Powers.Press.TOGGLE) { for (Powers.Power now : Powers.usable(v)) if (now.id().equals(held.id()) && now.on()) Powers.press(v, now, true); }
+        else Powers.press(v, held, false);
+        held = null;
+    }
+
+    boolean usingPower() { return held != null; }
+
+    /** Blast the enemy if there is a power for it. Returns true while that keeps him busy. */
+    private boolean blast(LivingEntity e, double d) {
+        if (!Powers.ON) return false;
+        if (held != null) { lookAt(e.getBoundingBox().getCenter()); return true; }
+        if (powerPause > 0) { powerPause--; return false; }
+        if (ticks % 5 != 0 || !v.hasLineOfSight(e)) return false;
+        Powers.Power p = Powers.usable(v).stream().filter(x -> x.offensive() && !x.cooling() && (!x.on() || x.press() != Powers.Press.TOGGLE) && d <= x.range() && (d > 3 || x.range() < 6)).max(Comparator.comparingDouble(Powers.Power::range)).orElse(null);
+        if (p == null) { powerPause = 10; return false; }
+        lookAt(e.getBoundingBox().getCenter());
+        Vec3 to = e.getBoundingBox().getCenter().subtract(v.getEyePosition()).normalize();
+        if (v.getLookAngle().dot(to) < 0.985) return true;
+        VincentMod.LOG.info("Vincent uses {} on {}", p.name(), e.getName().getString());
+        use(p, 30);
+        powerPause = 25;
+        return true;
     }
 
     boolean placeAgainst(BlockPos base, Direction face, Predicate<ItemStack> item) {

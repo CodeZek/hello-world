@@ -163,10 +163,43 @@ public final class Inv {
         }
     }
 
+    /** True while the player asked for ordinary clothes. */
+    boolean noSuit;
+
+    void wear(Item i) {
+        int at = slot(s -> s.is(i));
+        if (at < 0) return;
+        ItemStack s = raw().items.get(at);
+        EquipmentSlot e = net.minecraft.world.entity.Mob.getEquipmentSlotForItem(s);
+        if (!e.isArmor()) return;
+        raw().items.set(at, v.getItemBySlot(e));
+        v.setItemSlot(e, s);
+    }
+
+    /** Returns false if there was nothing to take off. */
+    boolean undress() {
+        boolean any = false;
+        for (EquipmentSlot e : new EquipmentSlot[]{EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET}) {
+            ItemStack s = v.getItemBySlot(e);
+            if (s.isEmpty() || net.minecraft.world.item.enchantment.EnchantmentHelper.hasBindingCurse(s)) continue;
+            v.setItemSlot(e, ItemStack.EMPTY);
+            give(s);
+            any = true;
+        }
+        return any;
+    }
+
     void wearBestArmor() {
+        if (Powers.ON) {
+            boolean suited = false;
+            for (ItemStack s : v.getArmorSlots()) suited |= !s.isEmpty() && Powers.suitOf(s.getItem()) != null;
+            if (suited) return;
+            // A complete superhero suit beats any armor.
+            if (!noSuit) for (Powers.Suit s : Powers.suits()) if (s.pieces().stream().allMatch(i -> count(i) > 0)) { s.pieces().forEach(this::wear); return; }
+        }
         for (int i = 0; i < raw().items.size(); i++) {
             ItemStack s = raw().items.get(i);
-            if (s.getItem() instanceof ArmorItem a) {
+            if (s.getItem() instanceof ArmorItem a && !(noSuit && Powers.suitOf(a) != null)) {
                 EquipmentSlot slot = a.getEquipmentSlot();
                 ItemStack now = v.getItemBySlot(slot);
                 double have = now.getItem() instanceof ArmorItem b ? b.getDefense() + b.getToughness() : now.isEmpty() ? -1 : 99;

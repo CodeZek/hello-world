@@ -1,6 +1,7 @@
 package vincent;
 
 import com.google.gson.*;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.ChatFormatting;
@@ -18,7 +19,7 @@ import java.util.regex.*;
 
 /** Talks, plans and remembers through a local Ollama model. Without Ollama, plain commands keep working. */
 public final class Brain {
-    private static final List<String> ACTIONS = List.of("none", "get", "give", "build", "attack", "follow", "come", "stay", "free", "food", "store", "stop", "lookup");
+    private static final List<String> ACTIONS = List.of("none", "get", "give", "build", "attack", "follow", "come", "stay", "free", "food", "store", "stop", "lookup", "use", "put", "take", "power", "wear", "fly", "land");
     private static final String SYSTEM = """
         You are Vincent, a real person playing survival Minecraft with your best friend. You are NOT an assistant and never say you are an AI unless sincerely asked.
         Personality: a bit of everything. Relaxed, funny, sometimes sarcastic, curious, loyal, a little competitive. You have your own opinions and may tease or disagree.
@@ -26,13 +27,15 @@ public final class Brain {
         Style: English, casual game chat, 1 or 2 short sentences, usually under 25 words. No emojis, no lists, no asterisks. Never repeat what you just said.
         If your friend writes in another language, you understand it but answer in English.
         Be truthful: you only own what is listed in your Bag, and you only did what is under RECENTLY. Never pretend to have items you do not have, but you can always go and get or craft things: then use get or give. If you don't know something, say so.
-        Examples of your voice: "nah that's a terrible idea, I'm in" / "gimme a sec, almost got the iron" / "you call that a house?" / "ok but if we die I'm blaming you".
+        Your voice: dry humor, light teasing, short reactions, sometimes a friendly dare. First react to what your friend actually said or asked; a real question gets a real answer.
 
         Reply as JSON: say = your chat message (may be empty), action = what your body does next, target = item, building or mob, count = how many, remember = only if your friend tells you something personal or an important plan or place (for example: loves sushi, brother is called Tim, base is by the lake): that fact in a few words. Otherwise an empty string.
         Actions: none = keep doing what you do; get = collect or craft target for yourself; give = get target and bring it to your friend; build = target is house, big house or tower; attack = target mob;
-        follow = stay close to your friend; come = walk to your friend once; stay = wait here; free = play on your own; food = hunt and cook; store = put your loot in a nearby chest; stop = stop your current job;
+        follow = stay close to your friend; come = walk to your friend once; stay = wait here; free = play on your own; food = hunt and cook; store = put your loot in a nearby chest; stop = stop your current job; use = click a block or use an item from your bag (target "this" is the block your friend looks at); put = put items in a machine or block (target = the item your friend named, then " in this" or " in the " and the block name; count = the amount they said); take = empty a machine;
+        power = use one superpower from your list, also when your friend describes it in other words (target = its exact name from the list); wear = put on a suit or armor (target = its name);
+        fly = take off and fly together with your friend, if you have a flying power; land = come back down;
         lookup = search the internet; use it with target = only the exact name of that one item or mod when your friend asks about one and your notes do not answer it. Then only say that you'll look it up.
-        Use none unless your friend asks for something or you have a good reason. If asked to do something, pick the action, do not only talk about it.
+        Use none unless your friend asks for something or you have a good reason. If your friend is hungry or low on something, help: use give (target food, or the item). If asked to do something, pick the action, do not only talk about it.
         """;
 
     Memory memory = new Memory();
@@ -42,11 +45,13 @@ public final class Brain {
     private long nextMod;
     private boolean planned, fetching, cramming;
     private int learned;
-    private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(4)).version(HttpClient.Version.HTTP_1_1).build();
+    private final HttpClient http = HttpClient.newBuilder().executor(VincentMod.POOL).connectTimeout(Duration.ofSeconds(4)).version(HttpClient.Version.HTTP_1_1).build();
     private volatile boolean online;
     private volatile String model = "";
     private boolean thinking, noThinkFlag, checking;
     private String pendingChat, pendingDid;
+    /** The block the player looked at while sending the last message. */
+    BlockPos looked;
     /** The running request and its number; a chat message from the player cancels thoughts of his own. */
     private CompletableFuture<?> running;
     private int thought;
@@ -142,12 +147,15 @@ public final class Brain {
 
     /** Mods without a guide: look each one up once, a few seconds apart, and keep the text for every world. */
     private void readUp(long now) {
-        if (!guides.ready() || fetching || now < nextMod || !VincentMod.WEB.get()) return;
+        if (!guides.ready() || !VincentMod.know.ready() || fetching || now < nextMod) return;
         if (!planned) {
             planned = true;
             library.plan(guides);
-            if (!library.pages().isEmpty()) guides.addAll(library.pages());
+            var known = library.pages();
+            if (!known.isEmpty()) CompletableFuture.runAsync(() -> guides.addAll(known), VincentMod.POOL);
+            try { var p = Powers.pages(VincentMod.server); if (!p.isEmpty()) CompletableFuture.runAsync(() -> guides.addAll(p), VincentMod.POOL); } catch (RuntimeException | LinkageError e) { VincentMod.LOG.warn("Could not read the Palladium powers", e); }
         }
+        if (!VincentMod.WEB.get()) return;
         var m = library.next();
         if (m == null) return;
         fetching = true;
@@ -159,7 +167,8 @@ public final class Brain {
             else VincentMod.LOG.info("Could not look up {}: {}", m.getDisplayName(), e.toString());
             if (library.left() == 0) {
                 library.save();
-                guides.addAll(library.pages());
+                var all = library.pages();
+                CompletableFuture.runAsync(() -> guides.addAll(all), VincentMod.POOL);
                 VincentMod.LOG.info("Vincent looked up {} mods without a guide, {} found", library.total(), learned);
                 if (learned > 0) tellOwner("Vincent read up on " + learned + " mods that have no guide book.");
             }
@@ -235,6 +244,8 @@ public final class Brain {
         if (t.matches("(come|come here|come to me|come back|kom|kom hier|kom terug|kom naar mij)")) { b.start(new Task.Go(b, Nav.near(from.blockPosition(), 3), true), "come to your friend", true); return "walking to your friend"; }
         if (t.matches("(stay|wait|stay here|wait here|don'?t move|blijf|wacht|blijf hier|wacht hier)")) { b.endTaskQuietly(); b.mode = Bot.Mode.STAY; return "waiting here"; }
         if (t.matches("(do your( own)? thing|do whatever( you want)?|go play|you'?re free|be free|free|ga je gang|doe je ding|doe maar wat)")) { b.endTaskQuietly(); b.mode = Bot.Mode.FREE; return "playing on your own"; }
+        String hands = handle(b, from, t);
+        if (hands != null) return hands;
         if (t.matches(".*\\b(store|deposit|stash|dump|put|leg|stop)\\b.*\\b(chest|barrel|kist)\\b.*")) return act(b, from, "store", "", 1);
         if (t.matches(".*\\b(light up|light (this|the|it)|some light|too dark|more light|te donker|meer licht|torches? please)\\b.*")) return act(b, from, "give", "torch", 8);
         if (t.matches("(build|bouw).*")) return t.matches(".*(house|base|hut|home|huis|shelter|cabin|tower|toren).*") ? act(b, from, "build", t, 1) : null;
@@ -247,6 +258,45 @@ public final class Brain {
             if (what.split(" ").length > 4) return null;
             int n = m.group(4) == null ? 1 : parse(m.group(4));
             return act(b, from, p == GIVE || mine || m.group(2) != null ? "give" : "get", what, n);
+        }
+        return null;
+    }
+
+    private static final Pattern MAKE = Pattern.compile("^(?:use|run|gebruik) (this|that|it|dit|deze|die|the .+?)(?: machine| block)? (?:to make|for|om|voor) (?:some |a |an |the )?(?:(\\d+) )?(.+?)(?: te maken)?$");
+    private static final Pattern PUT = Pattern.compile("^(?:put|insert|load|place|throw|stop|doe|leg)(?: some| a| an| the| wat| een)? ?(\\d+)? ?(.+?) (?:in|into|inside|on|onto|op) (?:the |de |het )?(.+)$");
+    private static final Pattern TAKE = Pattern.compile("^(?:take|grab|collect|haal|pak) (.+?) (?:out of|from|out|uit|van) (.+)$");
+    private static final Pattern USE = Pattern.compile("^(?:use|click|right ?click|press|push|pull|flip|activate|open|close|turn on|turn off|trigger|gebruik|klik op|druk op|activeer|fire|shoot|schiet)(?: your| my| the| je| de| het)? (.+)$");
+
+    /** Commands about blocks, suits and powers. */
+    private String handle(Bot b, ServerPlayer from, String t) {
+        if (t.matches("(fly|fly up|fly with me|take off|let'?s fly|vlieg|vlieg mee|vlieg met mij mee)")) return act(b, from, "fly", "", 1);
+        if (t.matches("(land|land here|stop flying|come down|landen|land maar)")) return act(b, from, "land", "", 1);
+        if (t.matches("(take off|remove|trek|doe) .*\\b(suit|armou?r|pak|harnas)( uit| off)?")) { b.inv.noSuit = true; return b.inv.undress() ? "taking your suit off" : null; }
+        if (t.matches("(suit up|put on (your|a|the) suit|(trek|doe) je pak aan)")) return act(b, from, "wear", "", 1);
+        Matcher m = Pattern.compile("^(?:wear|put on|equip|change into|trek|doe)(?: your| the| a| je| het| de)? (.+?)(?: aan)?$").matcher(t);
+        if (m.matches() && !t.contains(" in ")) return act(b, from, "wear", m.group(1), 1);
+        if (t.matches("(upgrade|level up) your (powers?|abilities)")) { String up = Powers.upgrade(b.v); return up == null ? null : "unlocking " + up; }
+        m = MAKE.matcher(t);
+        if (m.matches()) {
+            Item i = Knowledge.find(m.group(3));
+            BlockPos p = Machines.resolve(b, m.group(1), looked);
+            if (i != null && p != null) {
+                String id = Machines.id(b.v.level().getBlockState(p).getBlock());
+                VincentMod.know.machines.getOrDefault(i, List.of()).stream().map(Knowledge.Rec::type).filter(x -> Machines.find(b, x) == null).forEach(x -> library.machines().put(x, id));
+                library.save();
+                Machines.forget();
+                return act(b, from, "get", m.group(3), m.group(2) == null ? 1 : parse(m.group(2)));
+            }
+        }
+        m = TAKE.matcher(t);
+        if (m.matches() && Machines.resolve(b, m.group(2), looked) != null) return act(b, from, "take", m.group(1) + " from " + m.group(2), 1);
+        m = Pattern.compile("^(?:empty|leeg)(?: out| the| de| het)? (.+)$").matcher(t);
+        if (m.matches()) return act(b, from, "take", "everything from " + m.group(1), 1);
+        if (PUT.matcher(t).matches() && !t.matches(".*\\b(your|je) (stuff|loot|spullen|items|things)\\b.*|.*\\b(everything|alles)\\b.*")) { String r = act(b, from, "put", t.replaceFirst("^\\w+ ", ""), 1); if (r != null) return r; }
+        m = USE.matcher(t);
+        if (m.matches()) {
+            Powers.Power p = Powers.match(Powers.usable(b.v), Powers.Power::name, m.group(1));
+            return act(b, from, p != null ? "power" : "use", m.group(1), 1);
         }
         return null;
     }
@@ -302,6 +352,72 @@ public final class Brain {
                 return "putting loot in the chest";
             }
             case "stop" -> { b.endTaskQuietly(); return "stopping"; }
+            case "fly" -> {
+                if (!Powers.canFly(b.v) && Powers.usable(b.v).stream().noneMatch(Powers.Power::flight)) return null;
+                b.endTaskQuietly();
+                b.mode = Bot.Mode.FOLLOW;
+                b.walkUntil = 0;
+                b.start(new Task.Fly(b, null), "fly with your friend", true);
+                return "flying with your friend";
+            }
+            case "land" -> {
+                if (!Powers.flying(b.v)) return null;
+                b.walkUntil = b.v.tickCount + 1200;
+                b.start(new Task.Fly(b, b.v.position()), "land", true);
+                return "landing";
+            }
+            case "wear" -> {
+                b.inv.noSuit = false;
+                List<Powers.Suit> suits = Powers.suits();
+                String q = target.toLowerCase(Locale.ROOT).trim();
+                Powers.Suit s = q.isEmpty() || q.matches("(your |a |my )?(suit|armou?r|pak)")
+                    ? suits.stream().filter(x -> x.pieces().stream().anyMatch(i -> b.inv.count(i) > 0)).max(Comparator.comparingLong(x -> x.pieces().stream().filter(i -> b.inv.count(i) > 0).count())).orElse(null)
+                    : Powers.match(suits, Powers.Suit::name, q);
+                List<Item> pieces = s != null ? s.pieces() : b.inv.all().stream().map(net.minecraft.world.item.ItemStack::getItem).filter(i -> net.minecraft.world.entity.LivingEntity.getEquipmentSlotForItem(new net.minecraft.world.item.ItemStack(i)).isArmor())
+                    .filter(i -> Powers.match(List.of(i), Knowledge::name, q) != null).distinct().toList();
+                if (pieces.isEmpty()) return null;
+                b.start(new Task.Wear(b, pieces), "put on the " + (s != null ? s.name() + " suit" : q), true);
+                return "putting on the " + (s != null ? s.name() + " suit" : q);
+            }
+            case "power" -> {
+                Powers.Power p = Powers.match(Powers.usable(b.v), Powers.Power::name, target);
+                if (p == null) return null;
+                if (p.flight()) return act(b, from, "fly", "", 1);
+                b.start(new Task.UsePower(b, p, looked), "use your power " + p.name(), true);
+                return "using your power " + p.name();
+            }
+            case "use" -> {
+                String[] on = target.split(" (?:on|op|at) ", 2);
+                BlockPos p = Machines.resolve(b, on[on.length - 1], looked);
+                Item with = on.length == 2 || p == null ? Knowledge.find(on[0]) : null;
+                if (p != null) {
+                    String n = Machines.name(b.v.level().getBlockState(p).getBlock());
+                    b.start(new Machines.Use(b, p, with), "use the " + n, true);
+                    return "using the " + n + (with == null ? "" : " with " + Knowledge.name(with));
+                }
+                if (with == null || b.inv.count(with) == 0) return null;
+                b.start(new Task.UseItem(b, with), "use " + Knowledge.name(with), true);
+                return "using " + Knowledge.name(with);
+            }
+            case "put" -> {
+                Matcher m = Pattern.compile("^(?:some |a |an |the |wat |een )?(?:(\\d+) )?(.+?) (?:in|into|inside|on|onto|op) (.+)$").matcher(target.toLowerCase(Locale.ROOT).trim());
+                Item i = m.matches() ? Knowledge.find(m.group(2)) : Knowledge.find(target);
+                BlockPos p = m.matches() ? Machines.resolve(b, m.group(3), looked) : looked;
+                if (i == null || p == null) return null;
+                int n = count > 1 ? count : m.matches() && m.group(1) != null ? parse(m.group(1)) : Math.max(1, Math.min(64, b.inv.count(i)));
+                String to = Machines.name(b.v.level().getBlockState(p).getBlock());
+                b.start(new Machines.Put(b, p, i, n), "put " + n + " " + Knowledge.name(i) + " in the " + to, true);
+                return "putting " + n + " " + Knowledge.name(i) + " in the " + to;
+            }
+            case "take" -> {
+                String[] x = target.toLowerCase(Locale.ROOT).split(" (?:out of|from|out|uit|van) ", 2);
+                BlockPos p = Machines.resolve(b, x[x.length - 1], looked);
+                if (p == null) return null;
+                Item i = x.length < 2 || x[0].matches(".*\\b(everything|all|it|them|stuff|items|alles|spullen|this)\\b.*") ? null : Knowledge.find(x[0]);
+                String n = Machines.name(b.v.level().getBlockState(p).getBlock());
+                b.start(new Machines.TakeOut(b, p, s -> i == null || s.is(i)), "empty the " + n, true);
+                return "taking " + (i == null ? "everything" : Knowledge.name(i)) + " out of the " + n;
+            }
             default -> { return null; }
         }
     }
@@ -431,6 +547,15 @@ public final class Brain {
         b.append(w.length() == 0 ? "no armor" : w).append(".\n");
         if (o != null) b.append("Your friend ").append(o.getGameProfile().getName()).append(": ").append(o.level() != v.level() ? "in another dimension" : Math.round(o.distanceTo(v)) + " blocks away").append(", health ").append(Math.round(o.getHealth())).append("/20, holding ")
             .append(o.getMainHandItem().isEmpty() ? "nothing" : Knowledge.name(o.getMainHandItem().getItem())).append(".\n");
+        if (looked != null && o != null) {
+            var s = v.level().getBlockState(looked);
+            if (!s.isAir() && !Bot.natural(s)) { String in = Machines.contents(v.serverLevel(), looked); b.append("Your friend looks at a ").append(Machines.name(s.getBlock())).append(" (").append(Machines.id(s.getBlock())).append(")").append(in.isEmpty() ? "" : " containing " + in).append(".\n"); }
+        }
+        if (Powers.ON) {
+            StringJoiner p = new StringJoiner(", ");
+            Powers.usable(v).stream().limit(12).forEach(x -> p.add(x.name() + (x.on() ? " (on)" : x.cooling() ? " (recharging)" : "")));
+            if (p.length() > 0) b.append("Your superpowers: ").append(p).append(Powers.flying(v) ? ". You are flying" : "").append(".\n");
+        }
         Map<String, Integer> near = new TreeMap<>();
         for (Mob m : v.level().getEntitiesOfClass(Mob.class, v.getBoundingBox().inflate(16, 8, 16))) near.merge(BuiltInRegistries.ENTITY_TYPE.getKey(m.getType()).getPath().replace('_', ' '), 1, Integer::sum);
         if (!near.isEmpty()) b.append("Nearby: ").append(near.toString().replaceAll("[{}]", "")).append(".\n");

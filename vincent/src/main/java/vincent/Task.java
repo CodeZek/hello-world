@@ -301,6 +301,8 @@ public abstract class Task {
         private final Set<Item> busy;
         private final Set<Object> failed = new HashSet<>();
         private int loops, retries;
+        private String missing = "";
+        private int rounds;
         private Object current;
         Obtain(Bot b, Item item, int count) { this(b, item, count, Set.of()); }
         private Obtain(Bot b, Item item, int count, Set<Item> parents) {
@@ -329,6 +331,13 @@ public abstract class Task {
             List<Block> src = failed.contains("mine") ? List.of() : k.sources.getOrDefault(item, List.of()).stream().filter(x -> k.usable(item, x)).toList();
             double srcCost = src.isEmpty() ? 1e9 : src.stream().mapToDouble(Knowledge::effort).min().orElse(1e9);
             List<EntityType<?>> prey = failed.contains("hunt") ? List.of() : k.mobs.getOrDefault(item, List.of());
+            if (best == null || top > srcCost && src.isEmpty()) for (Knowledge.Rec r : k.machines.getOrDefault(item, List.of())) {
+                if (failed.contains(r)) continue;
+                boolean suit = Powers.tailoring(r.recipe());
+                if (!suit && Machines.find(b, r.type()) == null) { missing = "I need a " + Machines.wanted(r.type()) + " nearby to make " + Knowledge.name(item) + ", can you set one up?"; continue; }
+                double c = cost(r);
+                if (c < top) { top = c; best = r; }
+            }
             if (best != null && top <= srcCost) return craft(best);
             if (!src.isEmpty()) {
                 BlockState s = src.stream().min(Comparator.comparingDouble(Knowledge::effort)).get().defaultBlockState();
@@ -347,6 +356,7 @@ public abstract class Task {
             }
             if (!prey.isEmpty()) { current = "hunt"; sub = new Hunt(b, prey, s -> s.is(item), count); return 0; }
             String how = k.howTo(item);
+            if (!missing.isEmpty()) return fail(missing);
             if (!why.isEmpty()) return fail(why);
             return fail(how.isEmpty() ? "I have no idea how to get " + Knowledge.name(item) : "I can't do this by hand: " + how.trim());
         }
@@ -376,6 +386,7 @@ public abstract class Task {
 
         private int craft(Knowledge.Rec r) {
             current = r;
+            if (Powers.tailoring(r.recipe())) { sub = Powers.tailor(b, r.recipe()); return 0; }
             int times = (count - b.inv.count(item) + r.count() - 1) / r.count();
             if (new ItemStack(item).getMaxStackSize() == 1) times = 1;
             // Choose a concrete item per slot, preferring what is already in the bag.
@@ -405,6 +416,15 @@ public abstract class Task {
                 if (new ItemStack(e.getKey()).getMaxStackSize() == 1) want = e.getValue();
                 if (b.inv.count(e.getKey()) < want) { sub = new Obtain(b, e.getKey(), want, busy); return 0; }
             }
+            if (r.kind() == Knowledge.Kind.MACHINE) {
+                BlockPos m = Machines.find(b, r.type());
+                if (m == null) { failed.add(r); return 0; }
+                times = Math.min(times, 16);
+                Map<Item, Integer> load = new LinkedHashMap<>();
+                for (var e : need.entrySet()) load.put(e.getKey(), e.getValue() * times);
+                sub = new Machines.Run(b, m, r, load, times);
+                return 0;
+            }
             sub = smelt ? new Smelt(b, r, times) : new Craft(b, r, times);
             return 0;
         }
@@ -412,12 +432,14 @@ public abstract class Task {
         protected int childDone(Task c, boolean ok) {
             if (!ok && c.why.equals(OTHER_WOOD)) return wood(item) ? fail(OTHER_WOOD) : 0;
             if (!ok && c instanceof Craft && retries++ < 4) return 0;
+            if (ok && current instanceof Knowledge.Rec r && r.kind() == Knowledge.Kind.MACHINE && ++rounds > 40) return fail("the machine keeps running without result");
             if (!ok) { failed.add(current); if (why.isEmpty() || current == "mine") why = c.why; if (failed.size() > 6 || lastResort()) return fail(why); }
             return 0;
         }
         private boolean lastResort() {
             Knowledge k = VincentMod.know;
             boolean recipe = k.recipes.getOrDefault(item, List.of()).stream().anyMatch(r -> !failed.contains(r) && cost(r) < 1e8);
+            if (k.machines.getOrDefault(item, List.of()).stream().anyMatch(r -> !failed.contains(r) && (Powers.tailoring(r.recipe()) || Machines.find(b, r.type()) != null))) return false;
             boolean mine = !failed.contains("mine") && k.sources.getOrDefault(item, List.of()).stream().anyMatch(x -> k.usable(item, x));
             return !recipe && !mine && (failed.contains("hunt") || !k.mobs.containsKey(item));
         }
@@ -672,6 +694,119 @@ public abstract class Task {
         }
         protected int childDone(Task c, boolean ok) { return 0; }
         public String describe() { return sub != null ? sub.describe() : "waiting for morning"; }
+    }
+
+    /** Fly with a power or suit: to a spot, or after the player when the target is null. */
+    static final class Fly extends Task {
+        private final Vec3 target;
+        private int tries, near;
+        private boolean landing;
+        Fly(Bot b, Vec3 target) { super(b); this.target = target; }
+        protected int tick() {
+            ServerPlayer o = b.owner();
+            if (target == null && (o == null || o.level() != v.level())) return end(-1, "I lost you");
+            Vec3 to = target != null ? target : o.position();
+            boolean leaderFlies = target == null && (Powers.flying(o) || o.getAbilities().flying || !o.onGround());
+            if (!Powers.canFly(v)) {
+                // Flight may be a switch that is still off.
+                Powers.Power p = Powers.usable(v).stream().filter(x -> x.flight() && !x.on()).findFirst().orElse(null);
+                if (p == null || ++tries > 60) return end(-1, "I can't fly right now");
+                if (tries % 20 == 1) Powers.press(v, p, true);
+                return 0;
+            }
+            if (!Powers.flying(v)) {
+                if (landing && v.onGround()) return end(1, "");
+                if (++tries > 200) return end(-1, "I can't get off the ground here");
+                if (v.onGround()) b.jump(); else if (v.getDeltaMovement().y < 0.15) Powers.fly(v, true);
+                return 0;
+            }
+            Vec3 at = v.position();
+            double dx = to.x - at.x, dz = to.z - at.z, flat = Math.sqrt(dx * dx + dz * dz);
+            int ground = level().getHeight(Heightmap.Types.MOTION_BLOCKING, (int) Math.floor(at.x), (int) Math.floor(at.z));
+            if (flat < 5 && !leaderFlies) landing = true;
+            if (flat > 10) landing = false;
+            if (landing) {
+                Powers.steer(v, false, false);
+                v.setShiftKeyDown(at.y - ground > 1.2);
+                if (at.y - ground <= 1.6 || at.y <= to.y + 1.2 && flat < 6) { Powers.fly(v, false); v.fallDistance = 0; }
+                return age > 2400 ? end(-1, "I can't land here") : 0;
+            }
+            // Look ahead for terrain and climb over it.
+            Vec3 dir = flat < 0.1 ? Vec3.ZERO : new Vec3(dx / flat, 0, dz / flat);
+            double high = ground;
+            for (int i = 4; i <= 16; i += 4) high = Math.max(high, level().getHeight(Heightmap.Types.MOTION_BLOCKING, (int) Math.floor(at.x + dir.x * i), (int) Math.floor(at.z + dir.z * i)));
+            double height = flat > 12 ? Math.max(high + 4, to.y + 2) : to.y + (leaderFlies ? 0.5 : 2);
+            boolean close = flat < 4 && Math.abs(to.y - at.y) < 3;
+            if (close) { Powers.steer(v, false, false); b.lookAt(target == null ? o.getEyePosition() : to); if (target != null || ++near > 200) landing = !leaderFlies; return 0; }
+            near = 0;
+            double climb = height - at.y;
+            b.lookAt(v.getEyePosition().add(dir.x * 10, Math.max(-8, Math.min(8, climb)), dir.z * 10));
+            boolean blocked = v.horizontalCollision;
+            Powers.steer(v, !blocked && flat > 2, blocked || climb > 6);
+            return age > 20 * 60 * 5 && target != null ? end(-1, "it's too far") : 0;
+        }
+        private int end(int r, String reason) { Powers.steer(v, false, false); if (Powers.flying(v)) Powers.fly(v, false); why = reason; return r; }
+        public String describe() { return "flying"; }
+    }
+
+    /** Use one power: offensive ones are aimed at a monster or at what the player looks at. */
+    static final class UsePower extends Task {
+        private final Powers.Power p;
+        private final BlockPos aim;
+        private boolean fired;
+        UsePower(Bot b, Powers.Power p, BlockPos aim) { super(b); this.p = p; this.aim = aim; }
+        protected int tick() {
+            if (fired) return b.usingPower() ? 0 : 1;
+            if (p.cooling()) return fail(p.name() + " is still recharging");
+            if (p.offensive()) {
+                LivingEntity e = v.level().getEntitiesOfClass(Mob.class, v.getBoundingBox().inflate(p.range()), x -> x instanceof net.minecraft.world.entity.monster.Enemy && x.isAlive() && v.hasLineOfSight(x)).stream().min(Comparator.comparingDouble(x -> x.distanceToSqr(v))).orElse(null);
+                Vec3 at = e != null ? e.getBoundingBox().getCenter() : aim != null ? Vec3.atCenterOf(aim) : null;
+                if (at != null) b.lookAt(at);
+                if (age < 10) return 0;
+            }
+            b.use(p, 40);
+            fired = true;
+            return 0;
+        }
+        public String describe() { return "using " + p.name(); }
+    }
+
+    /** Use an item on himself: drink, inject, throw, read. */
+    static final class UseItem extends Task {
+        private final Item i;
+        private boolean started;
+        UseItem(Bot b, Item i) { super(b); this.i = i; }
+        protected int tick() {
+            if (started) return v.isUsingItem() && age < 200 ? 0 : 1;
+            if (!b.inv.hold(s -> s.is(i))) return fail("I don't have " + Knowledge.name(i));
+            if (age < 8) return 0;
+            var r = v.gameMode.useItem(v, level(), v.getMainHandItem(), InteractionHand.MAIN_HAND);
+            v.swing(InteractionHand.MAIN_HAND, true);
+            started = true;
+            if (v.containerMenu != v.inventoryMenu) v.closeContainer();
+            return r.consumesAction() ? 0 : fail("nothing happened");
+        }
+        public String describe() { return "using " + Knowledge.name(i); }
+    }
+
+    /** Get every piece of a suit and put it on. */
+    static final class Wear extends Task {
+        private final List<Item> pieces;
+        private int at;
+        Wear(Bot b, List<Item> pieces) { super(b); this.pieces = pieces; }
+        protected int tick() {
+            while (at < pieces.size()) {
+                Item i = pieces.get(at);
+                boolean on = false;
+                for (ItemStack s : v.getArmorSlots()) on |= s.is(i);
+                if (on) { at++; continue; }
+                if (b.inv.count(i) == 0) { sub = new Obtain(b, i, 1); return 0; }
+                b.inv.wear(i);
+                at++;
+            }
+            return 1;
+        }
+        public String describe() { return sub != null ? sub.describe() : "suiting up"; }
     }
 
     static final class Kill extends Task {

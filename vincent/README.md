@@ -5,13 +5,13 @@ Zijn "brein" draait gratis op je eigen (Shadow-)pc via [Ollama](https://ollama.c
 
 ## Installeren
 
-1. Zet `vincent-1.20.1-0.1.0.jar` in je `mods`-map (Forge 1.20.1).
+1. Zet `vincent-1.20.1-0.2.0.jar` in je `mods`-map (Forge 1.20.1).
 2. Installeer Ollama op dezelfde pc als Minecraft en start het.
 3. Open een wereld. Vincent komt na een paar seconden binnen.
-4. Typ één keer `/vincent brain download`. Het model (`qwen3.5:4b`) wordt dan opgehaald.
+4. Typ één keer `/vincent brain download`. Het model (`qwen3.5:9b`, 6,6 GB) wordt dan opgehaald.
 
-Het model gebruikt ongeveer 3 tot 4 GB geheugen, het liefst van je videokaart. Is dat ruim genoeg, dan is `qwen3.5:9b` (6,6 GB) slimmer:
-zet `model = "qwen3.5:9b"` in `config/vincent-common.toml` en typ daarna `/vincent brain download`.
+`qwen3.5:9b` past ruim op een videokaart met 16 GB, zoals bij Shadow Neo (Lite). Heb je minder videogeheugen, typ dan `/vincent brain model qwen3.5:4b`.
+Had je versie 0.1.0 al, typ dan één keer `/vincent brain model qwen3.5:9b`, want je oude instelling blijft anders staan.
 
 Zonder Ollama werkt Vincent ook, maar dan begrijpt hij alleen de eenvoudige opdrachten hieronder.
 
@@ -29,7 +29,34 @@ Typ gewoon in de chat. Nederlands begrijpt hij ook, hij antwoordt in het Engels.
 | `follow me` / `stay` / `come here` / `stop` | volgen, wachten, komen, stoppen |
 | `do your own thing` | speelt zelfstandig verder in jouw buurt |
 
-Overige commando's: `/vincent status`, `join`, `leave`, `come` (teleporteert), `stop`, `study` (leer alle mods nu), `guides <vraag>`, `lookup <naam>`, `forget`, `brain`.
+### Blokken en machines van mods
+
+Kijk naar een blok en typ `this`, of noem de naam van het blok.
+
+| Wat je typt | Wat hij doet |
+|---|---|
+| `use this` / `pull that lever` / `use bone meal on this` | klikt erop, eventueel met een voorwerp |
+| `put 8 raw iron in this` | vult een machine, kist of depot |
+| `take everything out of this` | haalt de machine leeg; lukt dat niet, dan zegt hij waarom (geen stroom, nog bezig) |
+| `craft 3 iron sheet` | gebruikt zelf de juiste machine als die in de buurt staat |
+| `use this to make iron sheet` | leert dat dit blok daarvoor is |
+
+Met JEI erbij weet hij precies welk blok bij welk recept hoort. Zonder JEI gaat hij op de namen af.
+Machines met vloeistoffen, en bouwsels van meerdere blokken, kan hij nog niet bedienen. Een machine zelf neerzetten en aansluiten ook niet.
+
+### Palladium: pakken en krachten
+
+| Wat je typt | Wat hij doet |
+|---|---|
+| `suit up` / `wear the mark 3 suit` | trekt een pak aan; ontbreekt het, dan probeert hij het te maken |
+| `take off your suit` | trekt het uit |
+| `use heat vision` | gebruikt een kracht, gericht op een monster of op waar jij naar kijkt |
+| `fly` / `land` | vliegt met je mee of landt |
+| `upgrade your powers` | koopt een upgrade als hij die kan betalen (doet hij ook vanzelf) |
+
+In gevechten gebruikt hij aanvalskrachten uit zichzelf. Van elke addon leest hij welke krachten er zijn en hoe je eraan komt.
+
+Overige commando's: `/vincent status`, `join`, `leave`, `come` (teleporteert), `stop`, `study` (leer alle mods nu), `brain model <naam>` (ander model), `guides <vraag>`, `lookup <naam>`, `forget`, `brain`.
 
 ## Mods en handboeken
 
@@ -41,8 +68,6 @@ doet hij dat meteen. Die kennis staat in `config/vincent/mods.json` en geldt voo
 
 Weet hij iets niet, dan zoekt hij de naam op bij Modrinth, de Minecraft Wiki en de FTB-wiki. Alleen de naam van de mod of het item
 wordt verstuurd, nooit jullie chat. Uitzetten kan met `lookThingsUpOnline = false`.
-
-Machines uit mods (zoals een press van Create) kan hij uitleggen, maar nog niet zelf bedienen.
 
 ## Instellingen
 

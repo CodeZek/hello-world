@@ -45,7 +45,7 @@ public final class Guides {
     }
 
     /** Add pages; ones that are already there are skipped. */
-    void addAll(List<Page> more) {
+    synchronized void addAll(List<Page> more) {
         LinkedHashSet<Page> all = new LinkedHashSet<>(pages);
         if (all.addAll(more)) finish(new ArrayList<>(all));
     }

@@ -54,7 +54,7 @@ public final class Knowledge {
                     catch (Exception e) { VincentMod.LOG.error("Could not work out recipe costs", e); }
                     ready = true;
                     VincentMod.LOG.info("Vincent knows {} recipes, {} block drops, {} mob drops", recipes.size(), sources.size(), mobs.size());
-                });
+                }, VincentMod.POOL);
                 return;
             }
         }
@@ -93,7 +93,13 @@ public final class Knowledge {
     private void loadRecipes(Collection<Recipe<?>> all, net.minecraft.core.RegistryAccess access) {
         for (Recipe<?> r : all) {
             try {
-                if (r.isSpecial()) continue;
+                if (Powers.tailoring(r)) {
+                    List<Ingredient> parts = r.getIngredients().stream().filter(i -> !i.isEmpty()).toList();
+                    for (ItemStack s : Powers.tailored(r)) machines.computeIfAbsent(s.getItem(), x -> new ArrayList<>()).add(new Rec(s.getItem(), 1, parts, Kind.MACHINE, "palladium:tailoring", r));
+                    continue;
+                }
+                // Create and others mark all their machine recipes as special; that only matters for crafting.
+                if (r instanceof CraftingRecipe && r.isSpecial()) continue;
                 ItemStack out = r.getResultItem(access);
                 if (out == null || out.isEmpty()) continue;
                 List<Ingredient> in = r.getIngredients().stream().filter(i -> !i.isEmpty()).toList();
@@ -102,6 +108,7 @@ public final class Knowledge {
                 if (r instanceof AbstractCookingRecipe && in.get(0).getItems().length > 0 && in.get(0).getItems()[0].isDamageableItem()) continue;
                 Kind k = r instanceof CraftingRecipe c ? c.canCraftInDimensions(2, 2) ? Kind.CRAFT2 : Kind.CRAFT3 : r.getType() == RecipeType.SMELTING ? Kind.SMELT : Kind.MACHINE;
                 Rec rec = new Rec(out.getItem(), out.getCount(), in, k, String.valueOf(BuiltInRegistries.RECIPE_TYPE.getKey(r.getType())), r);
+                if (k == Kind.MACHINE && rec.type.startsWith("minecraft:")) continue;
                 (k == Kind.MACHINE ? machines : recipes).computeIfAbsent(out.getItem(), x -> new ArrayList<>()).add(rec);
             } catch (Exception | LinkageError ignored) {}
         }
@@ -114,8 +121,9 @@ public final class Knowledge {
         Map<Item, Double> c = new HashMap<>(base);
         for (int round = 0; round < 25; round++) {
             boolean changed = false;
-            for (List<Rec> l : recipes.values()) for (Rec r : l) {
-                double sum = r.kind == Kind.SMELT ? 3 : 1;
+            for (var set : List.of(recipes, machines)) for (List<Rec> l : set.values()) for (Rec r : l) {
+                // Machines have to be built first, so prefer doing things by hand.
+                double sum = r.kind == Kind.SMELT ? 3 : r.kind == Kind.MACHINE ? 60 : 1;
                 for (Ingredient i : r.in) {
                     double m = 1e9;
                     for (ItemStack s : i.getItems()) m = Math.min(m, c.getOrDefault(s.getItem(), 1e9));
@@ -208,7 +216,7 @@ public final class Knowledge {
             for (Ingredient g : r.in) if (g.getItems().length > 0) need.merge(name(g.getItems()[0].getItem()), 1, Integer::sum);
             StringJoiner j = new StringJoiner(" + ");
             need.forEach((k, c) -> j.add(c + " " + k));
-            b.append(name(i)).append(" is made by ").append(r.kind == Kind.SMELT ? "smelting" : r.kind == Kind.MACHINE ? r.type : "crafting").append(" from ").append(j).append(". ");
+            b.append(name(i)).append(" is made by ").append(r.kind == Kind.SMELT ? "smelting" : r.kind == Kind.MACHINE ? "a " + Machines.wanted(r.type) : "crafting").append(" from ").append(j).append(". ");
         }
         List<Block> s = sources.getOrDefault(i, List.of());
         if (n == 0 && !s.isEmpty()) b.append(name(i)).append(" drops from ").append(BuiltInRegistries.BLOCK.getKey(s.get(0)).getPath().replace('_', ' ')).append(". ");

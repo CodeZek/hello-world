@@ -35,7 +35,7 @@ public final class TestHook {
     @SubscribeEvent public void tick(TickEvent.ServerTickEvent e) throws Exception {
         MinecraftServer s = VincentMod.server;
         if (e.phase != TickEvent.Phase.END || s == null) return;
-        if (fast) { Field f = MinecraftServer.class.getDeclaredField("nextTickTime"); f.setAccessible(true); f.setLong(s, f.getLong(s) - 49); }
+        if (fast) { Field f = net.minecraftforge.fml.util.ObfuscationReflectionHelper.findField(MinecraftServer.class, "f_129726_"); f.setAccessible(true); f.setLong(s, f.getLong(s) - 49); }
         t++;
         if (t == 5) {
             friend = new ServerPlayer(s, s.overworld(), new GameProfile(UUIDUtil.createOfflinePlayerUUID("Friend"), "Friend")) {
@@ -51,7 +51,7 @@ public final class TestHook {
         while (at < script.size() && v != null && t >= Integer.parseInt(script.get(at).split("=")[0])) run(script.get(at++).split("=", 2)[1], v);
         if (v != null && t % 100 == 0) {
             String now = v.bot.taskName();
-            if (!now.equals(last) || t % 400 == 0) VincentMod.LOG.info("T{} {} hp{} food{} | {} | {} | {}", t, v.blockPosition().toShortString(), Math.round(v.getHealth()), v.getFoodData().getFoodLevel(), now + " " + v.bot.nav.debug(), v.bot.inv.summary(10), armor(v));
+            if (!now.equals(last) || t % 400 == 0) VincentMod.LOG.info("T{} {} hp{} food{} | {} | {} | {}", t, v.blockPosition().toShortString(), Math.round(v.getHealth()), v.getFoodData().getFoodLevel(), now + " " + v.bot.nav.debug(), v.bot.inv.summary(10), armor(v) + (Powers.flying(v) ? " FLYING" : ""));
             last = now;
         }
         if (t >= limit) { VincentMod.LOG.info("TEST {} END", name); s.halt(false); }
@@ -70,6 +70,10 @@ public final class TestHook {
             case "move" -> friend.teleportTo(friend.serverLevel(), friend.getX() + Integer.parseInt(a[1]), friend.serverLevel().getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, friend.getBlockX() + Integer.parseInt(a[1]), friend.getBlockZ()), friend.getZ(), 0, 0);
             case "chest" -> { BlockPos p = v.blockPosition().offset(3, 0, 0); v.level().setBlock(p, Blocks.CHEST.defaultBlockState(), 3); }
             case "nether" -> friend.teleportTo(v.server.getLevel(net.minecraft.world.level.Level.NETHER), 0, 70, 0, 0, 0);
+            case "power" -> { var be = friend.level().getBlockEntity(friend.blockPosition().offset(Integer.parseInt(a[1]), Integer.parseInt(a[2]), Integer.parseInt(a[3]))); for (var d : net.minecraft.core.Direction.values()) be.getCapability(net.minecraftforge.common.capabilities.ForgeCapabilities.ENERGY, d).ifPresent(e -> VincentMod.LOG.info("power accepted {}", e.receiveEnergy(100000, false))); }
+            case "look" -> VincentMod.brain.looked = friend.blockPosition().offset(Integer.parseInt(a[1]), Integer.parseInt(a[2]), Integer.parseInt(a[3]));
+            case "friendfly" -> { friend.getAbilities().flying = true; friend.teleportTo(friend.serverLevel(), friend.getX() + 60, 110, friend.getZ(), 0, 0); }
+            case "powers" -> VincentMod.LOG.info("POWERS {} canFly {} flying {}", Powers.usable(v).stream().map(x -> x.name() + "/" + x.type() + "/" + x.press() + (x.on() ? "/on" : "") + (x.offensive() ? "/attack" : "")).toList(), Powers.canFly(v), Powers.flying(v));
             case "cmd" -> v.server.getCommands().performPrefixedCommand(friend.createCommandSourceStack().withPermission(4), c.substring(4));
             default -> { VincentMod.LOG.info("CHAT <Friend> {}", c); VincentMod.brain.heard(friend, c); }
         }

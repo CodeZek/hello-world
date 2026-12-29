@@ -15,6 +15,8 @@ final class Library {
     private static final class Data {
         Map<String, String> about = new TreeMap<>();
         Map<String, String> notes = new TreeMap<>();
+        /** Recipe type to block, for machines the player pointed out. */
+        Map<String, String> machines = new TreeMap<>();
     }
 
     private final Path file = FMLPaths.CONFIGDIR.get().resolve("vincent").resolve("mods.json");
@@ -24,6 +26,7 @@ final class Library {
 
     Map<String, String> about() { return data.about; }
     Map<String, String> notes() { return data.notes; }
+    Map<String, String> machines() { return data.machines; }
     int left() { return todo.size(); }
     int total() { return total; }
 
@@ -33,6 +36,7 @@ final class Library {
         if (data == null) data = new Data();
         if (data.about == null) data.about = new TreeMap<>();
         if (data.notes == null) data.notes = new TreeMap<>();
+        if (data.machines == null) data.machines = new TreeMap<>();
     }
 
     void save() {
