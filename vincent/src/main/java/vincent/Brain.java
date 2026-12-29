@@ -25,10 +25,10 @@ public final class Brain {
         You care about progress: better gear, exploring the mods, beating the next thing. You often suggest a concrete next step.
         Style: English, casual game chat, 1 or 2 short sentences, usually under 25 words. No emojis, no lists, no asterisks. Never repeat what you just said.
         If your friend writes in another language, you understand it but answer in English.
-        Be truthful: you only own what is listed in your Bag, and you only did what is under RECENTLY. Never offer or mention items you do not have. If you don't know something, say so.
+        Be truthful: you only own what is listed in your Bag, and you only did what is under RECENTLY. Never pretend to have items you do not have, but you can always go and get or craft things: then use get or give. If you don't know something, say so.
         Examples of your voice: "nah that's a terrible idea, I'm in" / "gimme a sec, almost got the iron" / "you call that a house?" / "ok but if we die I'm blaming you".
 
-        Reply as JSON: say = your chat message (may be empty), action = what your body does next, target = item, building or mob, count = how many, remember = only if your friend tells you something personal or an important plan or place (a name, a like, where the base is): that fact in a few words. Otherwise an empty string.
+        Reply as JSON: say = your chat message (may be empty), action = what your body does next, target = item, building or mob, count = how many, remember = only if your friend tells you something personal or an important plan or place (for example: loves sushi, brother is called Tim, base is by the lake): that fact in a few words. Otherwise an empty string.
         Actions: none = keep doing what you do; get = collect or craft target for yourself; give = get target and bring it to your friend; build = target is house, big house or tower; attack = target mob;
         follow = stay close to your friend; come = walk to your friend once; stay = wait here; free = play on your own; food = hunt and cook; store = put your loot in a nearby chest; stop = stop your current job;
         lookup = search the internet; use it with target = only the exact name of that one item or mod when your friend asks about one and your notes do not answer it. Then only say that you'll look it up.
@@ -38,11 +38,15 @@ public final class Brain {
     Memory memory = new Memory();
     final Guides guides = new Guides();
     final Web web = new Web();
+    final Library library = new Library();
+    private long nextMod;
+    private boolean planned, fetching, cramming;
+    private int learned;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(4)).version(HttpClient.Version.HTTP_1_1).build();
     private volatile boolean online;
     private volatile String model = "";
     private boolean thinking, noThinkFlag, checking;
-    private String pendingChat;
+    private String pendingChat, pendingDid;
     /** The running request and its number; a chat message from the player cancels thoughts of his own. */
     private CompletableFuture<?> running;
     private int thought;
@@ -120,7 +124,8 @@ public final class Brain {
     void tick(Vincent v) {
         long now = System.currentTimeMillis();
         if (now > nextCheck && !online) check(null);
-        if (pendingChat != null && !thinking) { String c = pendingChat; pendingChat = null; think("", c, false); return; }
+        if (pendingChat != null && !thinking && online) { String c = pendingChat; pendingChat = null; answer(c, pendingDid); return; }
+        readUp(now);
         if (!online || thinking) return;
         ServerPlayer o = v.bot.owner();
         if (nextIdle == 0) nextIdle = now + 180_000;
@@ -132,7 +137,51 @@ public final class Brain {
                 return;
             }
         }
-        if (now > nextStudy && now - lastChat > 45_000 && guides.ready()) { nextStudy = now + 90_000; study(); }
+        if (guides.ready() && (cramming || now > nextStudy && now - lastChat > 45_000)) { nextStudy = now + 90_000; study(); }
+    }
+
+    /** Mods without a guide: look each one up once, a few seconds apart, and keep the text for every world. */
+    private void readUp(long now) {
+        if (!guides.ready() || fetching || now < nextMod || !VincentMod.WEB.get()) return;
+        if (!planned) {
+            planned = true;
+            library.plan(guides);
+            if (!library.pages().isEmpty()) guides.addAll(library.pages());
+        }
+        var m = library.next();
+        if (m == null) return;
+        fetching = true;
+        nextMod = now + 1500;
+        web.about(m.getDisplayName(), m.getModId()).whenComplete((t, e) -> VincentMod.onServer(() -> {
+            fetching = false;
+            // A failed connection is not remembered, so it is tried again next time.
+            if (e == null) { library.about().put(m.getModId(), t); if (!t.isBlank()) learned++; }
+            else VincentMod.LOG.info("Could not look up {}: {}", m.getDisplayName(), e.toString());
+            if (library.left() == 0) {
+                library.save();
+                guides.addAll(library.pages());
+                VincentMod.LOG.info("Vincent looked up {} mods without a guide, {} found", library.total(), learned);
+                if (learned > 0) tellOwner("Vincent read up on " + learned + " mods that have no guide book.");
+            }
+        }));
+    }
+
+    /** Learn everything about the installed mods right now instead of in quiet moments. */
+    String cram() {
+        if (!guides.ready()) return "Vincent is still opening the guide books, try again in a moment.";
+        if (!planned || library.left() == 0) planned = false;
+        cramming = true;
+        return "Vincent starts studying. " + studied() + (online ? "" : " Ollama is offline, so he can only collect texts, not make notes.");
+    }
+
+    String studied() {
+        long books = guides.perMod.values().stream().filter(n -> n >= 3).count();
+        return guides.pages.size() + " pages about " + guides.perMod.size() + " mods, own notes on " + library.notes().keySet().stream().filter(guides.perMod::containsKey).count() + " of " + books + ".";
+    }
+
+    private void tellOwner(String s) {
+        ServerPlayer o = VincentMod.vincent == null ? null : VincentMod.vincent.bot.owner();
+        if (o != null) o.sendSystemMessage(Component.literal(s).withStyle(ChatFormatting.GRAY));
     }
 
     /** Something happened that Vincent may react to. */
@@ -149,15 +198,25 @@ public final class Brain {
         if (v == null) return;
         lastChat = System.currentTimeMillis();
         memory.line("Friend: " + text);
+        Matcher personal = PERSONAL.matcher(text.toLowerCase(Locale.ROOT).trim());
+        if (personal.find()) memory.fact("Friend said: " + personal.group());
         String did = command(v.bot, from, text);
         if (online) {
             if (thinking && !answeringNow) { thought++; if (running != null) running.cancel(true); thinking = false; }
-            if (thinking) { pendingChat = text; return; }
-            String unknown = did == null ? unknownTopic(text) : null;
-            if (unknown != null) { lookup(unknown, text, true); return; }
-            think(did == null ? "" : "You understood the request and already started: " + did + ". React to it, with action none.", text, did != null);
+            if (thinking) { pendingChat = text; pendingDid = did; return; }
+            answer(text, did);
         } else say(did != null ? switch (v.getRandom().nextInt(4)) { case 0 -> "On it."; case 1 -> "Sure thing."; case 2 -> "Alright, doing that."; default -> "Yep, got it."; }
-            : "My head's a bit empty right now (Ollama isn't running), but I understand things like \"get 10 iron\", \"build a house\" or \"follow me\".");
+            : now() < nextExcuse ? "" : excuse("My head's a bit empty right now (Ollama isn't running), but I understand things like \"get 10 iron\", \"build a house\" or \"follow me\"."));
+    }
+
+    private long nextExcuse;
+    private static long now() { return System.currentTimeMillis(); }
+    private String excuse(String s) { nextExcuse = now() + 300_000; return s; }
+
+    private void answer(String text, String did) {
+        String unknown = did == null ? unknownTopic(text) : null;
+        if (unknown != null) { lookup(unknown, text, true); return; }
+        think(did == null ? "" : "You understood the request and already started: " + did + ". React to it, with action none.", text, did != null);
     }
 
     // ---- simple commands, understood without a model ----
@@ -177,6 +236,7 @@ public final class Brain {
         if (t.matches("(stay|wait|stay here|wait here|don'?t move|blijf|wacht|blijf hier|wacht hier)")) { b.endTaskQuietly(); b.mode = Bot.Mode.STAY; return "waiting here"; }
         if (t.matches("(do your( own)? thing|do whatever( you want)?|go play|you'?re free|be free|free|ga je gang|doe je ding|doe maar wat)")) { b.endTaskQuietly(); b.mode = Bot.Mode.FREE; return "playing on your own"; }
         if (t.matches(".*\\b(store|deposit|stash|dump|put|leg|stop)\\b.*\\b(chest|barrel|kist)\\b.*")) return act(b, from, "store", "", 1);
+        if (t.matches(".*\\b(light up|light (this|the|it)|some light|too dark|more light|te donker|meer licht|torches? please)\\b.*")) return act(b, from, "give", "torch", 8);
         if (t.matches("(build|bouw).*")) return t.matches(".*(house|base|hut|home|huis|shelter|cabin|tower|toren).*") ? act(b, from, "build", t, 1) : null;
         if (t.matches("(get|find|hunt|gather|cook|haal|zoek|give|geef)( me| us| mij| ons)?( some| wat)? (food|meat|eten|vlees)")) return act(b, from, mine || t.matches(".*\\b(me|us|mij|ons)\\b.*") ? "give" : "food", "food", 1);
         if (text.contains("?") && !text.toLowerCase(Locale.ROOT).matches(".*\\b(can|could|will|would) you\\b.*|.*\\b(kan|kun|wil) je\\b.*")) return null;
@@ -248,6 +308,11 @@ public final class Brain {
 
     // ---- looking things up ----
 
+    static final Pattern QUESTION = Pattern.compile("(?:look up|google|zoek op|what(?:'s| is| are| does)|how (?:do|does|can)(?: i| you| we)?(?: make| craft| get| use| find| beat| summon)?|where (?:do|can)(?: i| you| we) (?:find|get)|do you know|tell me(?: more)? about|wat is|wat zijn|hoe maak je|hoe krijg je|hoe werkt) "
+        + "(?:an? |the |some |een |de |het )?([a-z0-9' :_-]{3,40}?)(?: work| works| do| mod| from .*| in .*)*\\s*\\??$");
+    /** Things worth remembering that a small model tends to overlook. */
+    static final Pattern PERSONAL = Pattern.compile("(?:\\b(?:my|our) [a-z ]{2,30} (?:is|are|was) [^?]{2,60}|\\bi(?: really)? (?:love|like|hate|am afraid of) [^?]{2,50}|\\b(?:mijn|onze) [a-z ]{2,30} (?:is|heet|zijn) [^?]{2,60}|\\bik (?:hou van|haat) [^?]{2,50})$");
+
     /** The mod or item a question is about, if neither the guides nor earlier lookups cover it. */
     private String unknownTopic(String text) {
         String t = text.toLowerCase(Locale.ROOT);
@@ -257,7 +322,7 @@ public final class Brain {
         if (mod != null && guided(mod) != null) return null;
         String topic = mod;
         boolean vanilla = false;
-        Matcher m = Pattern.compile("(?:look up|google|zoek op|(?:what(?:'s| is| are| does)|how (?:do|does|can) (?:i|you|we)? ?(?:make|craft|get|use|find|beat|summon)?|where (?:do|can) (?:i|you|we) (?:find|get)|do you know|tell me (?:more )?about|wat is|wat zijn|hoe maak je|hoe krijg je)) (?:an? |the |some |een |de |het )?([a-z0-9' :_-]{3,40}?)(?: work| works| do| mod| from .*| in .*)?\\s*\\??$").matcher(t);
+        Matcher m = QUESTION.matcher(t);
         if (topic == null && m.find()) { Item i = Knowledge.find(m.group(1).trim()); if (i != null) { topic = Knowledge.name(i); vanilla = BuiltInRegistries.ITEM.getKey(i).getNamespace().equals("minecraft"); } else if (t.matches(".*(look up|google|zoek op).*")) topic = m.group(1).trim(); }
         if (topic == null || memory.lookedUp.containsKey(topic.toLowerCase(Locale.ROOT))) return null;
         final String f = topic;
@@ -268,7 +333,7 @@ public final class Brain {
     /** The id of a mod whose guide was read, by its display name or id. */
     private String guided(String name) {
         String n = name.toLowerCase(Locale.ROOT);
-        return net.minecraftforge.fml.ModList.get().getMods().stream().filter(m -> guides.perMod.getOrDefault(m.getModId(), 0) >= 3 && (m.getDisplayName().equalsIgnoreCase(n) || m.getModId().equals(n))).map(m -> m.getModId()).findFirst().orElse(null);
+        return net.minecraftforge.fml.ModList.get().getMods().stream().filter(m -> guides.perMod.getOrDefault(m.getModId(), 0) >= 1 && (m.getDisplayName().equalsIgnoreCase(n) || m.getModId().equals(n))).map(m -> m.getModId()).findFirst().orElse(null);
     }
 
     private void lookup(String term, String question, boolean announce) {
@@ -374,10 +439,10 @@ public final class Brain {
         if (topic != null && !topic.isBlank()) {
             StringBuilder g = new StringBuilder();
             String said = topic.toLowerCase(Locale.ROOT);
-            net.minecraftforge.fml.ModList.get().getMods().stream().filter(m -> m.getDisplayName().length() > 3 && said.contains(m.getDisplayName().toLowerCase(Locale.ROOT)) && guides.perMod.getOrDefault(m.getModId(), 0) >= 3).limit(1)
+            net.minecraftforge.fml.ModList.get().getMods().stream().filter(m -> m.getDisplayName().length() > 3 && said.contains(m.getDisplayName().toLowerCase(Locale.ROOT)) && guides.perMod.getOrDefault(m.getModId(), 0) >= 1).limit(1)
                 .forEach(m -> g.append("[").append(m.getModId()).append(", introduction] ").append(guides.intro(m.getModId(), 1300)).append("\n"));
             for (Guides.Page p : guides.search(topic, 3)) g.append("[").append(p.mod()).append(", ").append(p.title()).append("] ").append(p.text()).append("\n");
-            for (var e : memory.modNotes.entrySet()) if (topic.toLowerCase(Locale.ROOT).contains(e.getKey().replace('_', ' '))) g.append("[your notes on ").append(e.getKey()).append("] ").append(e.getValue()).append("\n");
+            for (var e : library.notes().entrySet()) if (topic.toLowerCase(Locale.ROOT).contains(e.getKey().replace('_', ' '))) g.append("[your notes on ").append(e.getKey()).append("] ").append(e.getValue()).append("\n");
             memory.lookedUp.entrySet().stream().filter(e -> topic.toLowerCase(Locale.ROOT).contains(e.getKey())).limit(2).forEach(e -> g.append("LOOKED UP\n").append(e.getValue()).append("\n"));
             Matcher m = Pattern.compile("(?:make|craft|get|find|build|need) (?:an? |some |the )?([a-z_: ]{3,40})", Pattern.CASE_INSENSITIVE).matcher(topic);
             if (m.find()) { Item i = Knowledge.find(m.group(1).trim()); if (i != null) g.append(VincentMod.know.howTo(i)).append("\n"); }
@@ -393,8 +458,11 @@ public final class Brain {
 
     /** In a quiet moment: read the guide of one more mod and keep short notes. */
     private void study() {
-        String mod = guides.perMod.entrySet().stream().filter(e -> e.getValue() >= 3 && !memory.modNotes.containsKey(e.getKey())).max(Map.Entry.comparingByValue()).map(Map.Entry::getKey).orElse(null);
-        if (mod == null) return;
+        String mod = guides.perMod.entrySet().stream().filter(e -> e.getValue() >= 3 && !library.notes().containsKey(e.getKey())).max(Map.Entry.comparingByValue()).map(Map.Entry::getKey).orElse(null);
+        if (mod == null) {
+            if (cramming && library.left() == 0) { cramming = false; tellOwner("Vincent is done studying: " + studied()); }
+            return;
+        }
         thinking = true;
         answeringNow = false;
         int mine = ++thought;
@@ -403,10 +471,10 @@ public final class Brain {
                 if (mine != thought) return;
                 thinking = false;
                 if (e != null) { trouble(e, null); return; }
-                memory.modNotes.put(mod, s.replaceAll("\\s+", " ").trim());
-                memory.save();
+                library.notes().put(mod, s.replaceAll("\\s+", " ").trim());
+                library.save();
                 VincentMod.LOG.info("Vincent studied {}: {}", mod, s);
-                event("You just finished reading the guide of the mod " + mod + ". Your notes: " + s, 0.5f, null);
+                if (!cramming) event("You just finished reading the guide of the mod " + mod + ". Your notes: " + s, 0.5f, null);
             }));
     }
 

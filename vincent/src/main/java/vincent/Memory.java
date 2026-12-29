@@ -12,7 +12,6 @@ public final class Memory {
     public List<String> facts = new ArrayList<>();
     public List<String> diary = new ArrayList<>();
     public List<String> chat = new ArrayList<>();
-    public Map<String, String> modNotes = new TreeMap<>();
     public Map<String, String> lookedUp = new LinkedHashMap<>();
     public String lastDeath = "";
     public boolean inWorld = true;

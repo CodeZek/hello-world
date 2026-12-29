@@ -58,6 +58,8 @@ public final class VincentMod {
     static Knowledge know;
     static Brain brain = new Brain();
     private static int joinIn = -1, saveIn;
+    private record Heard(ServerPlayer from, String text, int at) {}
+    private static final java.util.ArrayDeque<Heard> heard = new java.util.ArrayDeque<>();
 
     public VincentMod() {
         ModLoadingContext.get().registerConfig(ModConfig.Type.COMMON, SPEC);
@@ -77,6 +79,7 @@ public final class VincentMod {
         brain = new Brain();
         Path dir = server.getWorldPath(LevelResource.ROOT).resolve("vincent");
         brain.memory = Memory.load(dir);
+        brain.library.load();
         Brain b = brain;
         CompletableFuture.runAsync(() -> { try { b.guides.load(dir); } catch (Throwable t) { LOG.error("Reading the mod guides failed", t); } });
         b.check(null);
@@ -86,7 +89,7 @@ public final class VincentMod {
         brain.memory.save();
     }
 
-    @SubscribeEvent public void stopped(ServerStoppedEvent e) { vincent = null; server = null; joinIn = -1; }
+    @SubscribeEvent public void stopped(ServerStoppedEvent e) { vincent = null; server = null; joinIn = -1; heard.clear(); }
 
     /** Vincent never keeps the night from being skipped. */
     @SubscribeEvent public void levelLoad(LevelEvent.Load e) {
@@ -101,6 +104,7 @@ public final class VincentMod {
         if (joinIn > 0 && --joinIn == 0) join(null);
         if (vincent != null) {
             if (vincent.isRemoved()) { vincent = null; return; }
+            while (!heard.isEmpty() && server.getTickCount() >= heard.peek().at) { Heard h = heard.poll(); brain.heard(h.from, h.text); }
             brain.tick(vincent);
             if (++saveIn % 6000 == 0) brain.memory.save();
         }
@@ -143,7 +147,8 @@ public final class VincentMod {
         if (e.getPlayer() instanceof Vincent) return;
         ServerPlayer p = e.getPlayer();
         String text = e.getRawText();
-        onServer(() -> brain.heard(p, text));
+        // The event comes before the message is shown; answering a moment later keeps the chat in order.
+        onServer(() -> heard.add(new Heard(p, text, server.getTickCount() + 12)));
     }
 
     @SubscribeEvent public void death(LivingDeathEvent e) {
@@ -189,6 +194,7 @@ public final class VincentMod {
                 }));
                 return 1;
             })))
+            .then(Commands.literal("study").executes(c -> tell(c.getSource(), brain.cram())))
             .then(Commands.literal("forget").executes(c -> { brain.memory.facts.clear(); brain.memory.diary.clear(); brain.memory.chat.clear(); brain.memory.save(); return tell(c.getSource(), "Vincent forgot your conversations."); }))
             .then(Commands.literal("brain").executes(c -> { brain.check(c.getSource().getPlayer()); return tell(c.getSource(), "Checking Ollama..."); })
                 .then(Commands.literal("download").executes(c -> { if (c.getSource().getPlayer() != null) brain.download(c.getSource().getPlayer()); return 1; }))));

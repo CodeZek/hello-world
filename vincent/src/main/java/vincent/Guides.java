@@ -44,6 +44,12 @@ public final class Guides {
         finish(out);
     }
 
+    /** Add pages; ones that are already there are skipped. */
+    void addAll(List<Page> more) {
+        LinkedHashSet<Page> all = new LinkedHashSet<>(pages);
+        if (all.addAll(more)) finish(new ArrayList<>(all));
+    }
+
     void finish(List<Page> out) {
         Map<String, List<int[]>> idx = new HashMap<>();
         Map<String, Integer> count = new TreeMap<>();
@@ -139,7 +145,7 @@ public final class Guides {
         return s.replaceAll("\\$\\((br2?|li\\d?|p)\\)", " ").replaceAll("\\$\\([^)]*\\)|/\\$", "").replaceAll("[§&][0-9a-fk-or]", "").replaceAll("(?<!\\w)_|_(?!\\w)", "").replaceAll("\\\\n|\\s+", " ").replaceAll("(\\. ?){2,}", ". ").trim();
     }
 
-    private static void add(List<Page> out, String mod, String title, String raw) {
+    static void add(List<Page> out, String mod, String title, String raw) {
         String t = clean(raw);
         if (t.length() < 25) return;
         for (int i = 0; i < t.length() && i < 24000; ) {

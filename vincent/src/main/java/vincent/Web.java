@@ -48,6 +48,27 @@ final class Web {
         }).exceptionally(e -> { VincentMod.LOG.info("Modrinth lookup failed: {}", e.toString()); return null; });
     }
 
+    /** The Modrinth description of an installed mod; empty if it is unknown there or only a library. */
+    CompletableFuture<String> about(String name, String id) {
+        String q = URLEncoder.encode(name, StandardCharsets.UTF_8);
+        return get("https://api.modrinth.com/v2/search?limit=4&facets=%5B%5B%22project_type:mod%22%5D%5D&query=" + q).thenCompose(j -> {
+            for (JsonElement h : j.getAsJsonObject().getAsJsonArray("hits")) {
+                JsonObject o = h.getAsJsonObject();
+                String slug = o.get("slug").getAsString(), title = o.get("title").getAsString();
+                if (!slug.replaceAll("[-_]", "").equalsIgnoreCase(id.replace("_", "")) && !new HashSet<>(Guides.words(name)).equals(new HashSet<>(Guides.words(title)))) continue;
+                Set<String> kinds = new HashSet<>();
+                o.getAsJsonArray("categories").forEach(c -> kinds.add(c.getAsString()));
+                kinds.removeAll(Set.of("forge", "neoforge", "fabric", "quilt"));
+                if (kinds.equals(Set.of("library"))) return CompletableFuture.completedFuture("");
+                return get("https://api.modrinth.com/v2/project/" + slug).thenApply(p -> {
+                    String t = title + ": " + o.get("description").getAsString() + ". " + plain(p.getAsJsonObject().get("body").getAsString());
+                    return t.substring(0, Math.min(5000, t.length()));
+                });
+            }
+            return CompletableFuture.completedFuture("");
+        });
+    }
+
     /** Works with every MediaWiki, so also with a mod's own wiki. */
     private CompletableFuture<Hit> wiki(String api, String term, String q) {
         return get(api + "?action=query&list=search&srlimit=5&format=json&srsearch=" + q).thenCompose(j -> {
@@ -55,7 +76,7 @@ final class Web {
                 String title = h.getAsJsonObject().get("title").getAsString();
                 if (!similar(term, title)) continue;
                 return get(api + "?action=parse&prop=text&redirects=1&format=json&page=" + URLEncoder.encode(title, StandardCharsets.UTF_8))
-                    .thenApply(p -> new Hit(URI.create(api).getHost(), title, cut(plain(p.getAsJsonObject().getAsJsonObject("parse").getAsJsonObject("text").get("*").getAsString()), term)));
+                    .thenApply(p -> new Hit(URI.create(api).getHost(), title, article(p.getAsJsonObject().getAsJsonObject("parse").getAsJsonObject("text").get("*").getAsString())));
             }
             return CompletableFuture.completedFuture((Hit) null);
         }).exceptionally(e -> { VincentMod.LOG.info("Lookup on {} failed: {}", api, e.toString()); return null; });
@@ -66,6 +87,23 @@ final class Web {
         Set<String> x = new HashSet<>(Guides.words(a)), y = new HashSet<>(Guides.words(b));
         if (x.isEmpty() || y.isEmpty()) return false;
         return y.containsAll(x) && y.size() <= x.size() + 2 || x.containsAll(y);
+    }
+
+    /** The opening of a wiki page plus its part about usage; only running text, no info boxes or tables. */
+    static String article(String html) {
+        String start = paragraphs(html, 700);
+        var m = java.util.regex.Pattern.compile("id=\"(Usage|Uses|Use|Function|Mechanics|Behavior|Gameplay)\"").matcher(html);
+        return m.find() ? start + " Usage: " + paragraphs(html.substring(m.end()), 1100) : paragraphs(html, 1500);
+    }
+
+    private static String paragraphs(String html, int max) {
+        StringBuilder b = new StringBuilder();
+        var m = java.util.regex.Pattern.compile("(?s)<p\\b[^>]*>(.*?)</p>").matcher(html);
+        while (m.find() && b.length() < max) {
+            String t = plain(m.group(1));
+            if (t.length() > 30) b.append(t).append(' ');
+        }
+        return b.length() > max ? b.substring(0, max).replaceAll("\\s\\S*$", "") + "..." : b.toString().trim();
     }
 
     static String plain(String html) {

@@ -10,6 +10,9 @@ Zijn "brein" draait gratis op je eigen (Shadow-)pc via [Ollama](https://ollama.c
 3. Open een wereld. Vincent komt na een paar seconden binnen.
 4. Typ één keer `/vincent brain download`. Het model (`qwen3.5:4b`) wordt dan opgehaald.
 
+Het model gebruikt ongeveer 3 tot 4 GB geheugen, het liefst van je videokaart. Is dat ruim genoeg, dan is `qwen3.5:9b` (6,6 GB) slimmer:
+zet `model = "qwen3.5:9b"` in `config/vincent-common.toml` en typ daarna `/vincent brain download`.
+
 Zonder Ollama werkt Vincent ook, maar dan begrijpt hij alleen de eenvoudige opdrachten hieronder.
 
 ## Praten en opdrachten
@@ -26,12 +29,15 @@ Typ gewoon in de chat. Nederlands begrijpt hij ook, hij antwoordt in het Engels.
 | `follow me` / `stay` / `come here` / `stop` | volgen, wachten, komen, stoppen |
 | `do your own thing` | speelt zelfstandig verder in jouw buurt |
 
-Overige commando's: `/vincent status`, `join`, `leave`, `come` (teleporteert), `stop`, `guides <vraag>`, `lookup <naam>`, `forget`, `brain`.
+Overige commando's: `/vincent status`, `join`, `leave`, `come` (teleporteert), `stop`, `study` (leer alle mods nu), `guides <vraag>`, `lookup <naam>`, `forget`, `brain`.
 
 ## Mods en handboeken
 
 Bij elke start leest Vincent de handboeken van alle mods die dan geïnstalleerd zijn: Patchouli, Modonomicon, andere
 handboekmappen, Ponder-teksten en tooltips, en FTB Quests. Recepten en drops leest hij uit het spel zelf. Wissel je van mods, dan past hij zich dus aan.
+
+Mods zonder handboek zoekt hij één keer op bij Modrinth. In rustige momenten maakt hij per mod eigen notities; met `/vincent study`
+doet hij dat meteen. Die kennis staat in `config/vincent/mods.json` en geldt voor al je werelden.
 
 Weet hij iets niet, dan zoekt hij de naam op bij Modrinth, de Minecraft Wiki en de FTB-wiki. Alleen de naam van de mod of het item
 wordt verstuurd, nooit jullie chat. Uitzetten kan met `lookThingsUpOnline = false`.
