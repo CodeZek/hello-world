@@ -749,14 +749,30 @@ public abstract class Task {
         public String describe() { return "flying"; }
     }
 
+    /** Tells the player why something can't be done. */
+    static final class Cannot extends Task {
+        private final String reason;
+        Cannot(Bot b, String reason) { super(b); this.reason = reason; }
+        protected int tick() { return age < 10 ? 0 : fail(reason); }
+    }
+
     /** Use one power: offensive ones are aimed at a monster or at what the player looks at. */
     static final class UsePower extends Task {
         private final Powers.Power p;
         private final BlockPos aim;
+        private final Set<String> before = new HashSet<>();
         private boolean fired;
+        private int wait;
         UsePower(Bot b, Powers.Power p, BlockPos aim) { super(b); this.p = p; this.aim = aim; }
         protected int tick() {
-            if (fired) return b.usingPower() ? 0 : 1;
+            if (fired) {
+                if (b.usingPower()) return 0;
+                // Did this only select the attack? Then the real one has just appeared.
+                if (p.offensive() || p.press() == Powers.Press.HOLD) return 1;
+                Powers.Power real = Powers.usable(v).stream().filter(x -> !before.contains(x.key()) && x.offensive() && !x.cooling()).findFirst().orElse(null);
+                if (real != null) { sub = new UsePower(b, real, aim); before.add(real.key()); return 0; }
+                return ++wait > 12 ? 1 : 0;
+            }
             if (p.cooling()) return fail(p.name() + " is still recharging");
             if (p.offensive()) {
                 LivingEntity e = v.level().getEntitiesOfClass(Mob.class, v.getBoundingBox().inflate(p.range()), x -> x instanceof net.minecraft.world.entity.monster.Enemy && x.isAlive() && v.hasLineOfSight(x)).stream().min(Comparator.comparingDouble(x -> x.distanceToSqr(v))).orElse(null);
@@ -764,7 +780,8 @@ public abstract class Task {
                 if (at != null) b.lookAt(at);
                 if (age < 10) return 0;
             }
-            b.use(p, 40);
+            Powers.usable(v).forEach(x -> before.add(x.key()));
+            b.use(p, p.name().toLowerCase(Locale.ROOT).contains("charge") ? 80 : 40);
             fired = true;
             return 0;
         }
@@ -799,6 +816,7 @@ public abstract class Task {
                 Item i = pieces.get(at);
                 boolean on = false;
                 for (ItemStack s : v.getArmorSlots()) on |= s.is(i);
+                on |= Curio.wears(v, s -> s.is(i));
                 if (on) { at++; continue; }
                 if (b.inv.count(i) == 0) { sub = new Obtain(b, i, 1); return 0; }
                 b.inv.wear(i);

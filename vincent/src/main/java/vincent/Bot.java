@@ -53,6 +53,8 @@ public final class Bot {
     private LivingEntity enemy;
     private Nav.Goal chase;
     private int fleeing;
+    private final java.util.Set<String> upgrades = new java.util.HashSet<>();
+    private int bragged = -9999;
     private boolean eating, surfacing;
     /** Any spot where the head is out of the water. */
     private final Nav.Goal AIR = new Nav.Goal() {
@@ -80,9 +82,10 @@ public final class Bot {
         v.setSprinting(false);
         dugThisTick = false;
         if (held != null && --holdFor <= 0) release();
+        if (judged != null && ticks >= judgeAt) verdict();
         try {
             if (v.isSleeping()) { if (!shouldSleep()) v.stopSleepInBed(true, true); return; }
-            if (Powers.ON && ticks % 200 == 0) { String up = Powers.upgrade(v); if (up != null) VincentMod.brain.event("You unlocked a new power: " + up + ".", 1, "Ooh, I unlocked " + up + "!"); }
+            if (Powers.ON && ticks % 100 == 0) { String up = Powers.upgrade(v); if (up != null && upgrades.add(up) && ticks - bragged > 1200) { bragged = ticks; VincentMod.brain.event("You unlocked a new power: " + up + ".", 1, "Ooh, I unlocked " + up + "!"); } }
             if (ticks % 40 == 0) { inv.wearBestArmor(); if (inv.freeSlots() < 4) inv.dropJunk(); }
             if (!reflexes()) work();
         } catch (Exception e) {
@@ -242,7 +245,9 @@ public final class Bot {
                 if (v.horizontalCollision && v.onGround() || v.isInWater()) jump();
             } else if (ticks / 25 % 2 == 0) v.xxa = 0.5f; else v.xxa = -0.5f;
             if (d <= 2.9 && v.getAttackStrengthScale(0.5f) >= 0.95f) {
+                float before = e.getHealth();
                 v.attack(e);
+                if (victim == e) victimHealth -= Math.max(0, before - e.getHealth()); // the fist did that, not the power
                 v.swing(InteractionHand.MAIN_HAND, true);
             }
         } else {
@@ -442,20 +447,70 @@ public final class Bot {
 
     boolean usingPower() { return held != null; }
 
+    private final java.util.Map<String, Integer> picked = new java.util.HashMap<>();
+    private Powers.Power judged;
+    private LivingEntity victim;
+    private float victimHealth;
+    private int judgeAt;
+
+    /** Remember how much a power hurts, so that he learns what works in every add-on. */
+    private void judge(Powers.Power p, LivingEntity e) {
+        verdict();
+        judged = p;
+        victim = e;
+        victimHealth = e.getHealth() + e.getAbsorptionAmount();
+        judgeAt = ticks + 45;
+    }
+
+    private void verdict() {
+        if (judged == null) return;
+        Library.Effect x = VincentMod.brain.library.effects().computeIfAbsent(judged.key(), k -> new Library.Effect());
+        x.uses++;
+        x.damage += Math.max(0, victimHealth - (victim.isAlive() ? victim.getHealth() + victim.getAbsorptionAmount() : 0));
+        judged = null;
+        victim = null;
+        VincentMod.brain.library.dirty = true;
+    }
+
+    private int baseAt = -1000;
+    private boolean base;
+
+    /** Something built is close by. */
+    private boolean nearBase() {
+        if (ticks - baseAt > 200) {
+            baseAt = ticks;
+            base = Finder.nearest(v.serverLevel(), feet(), s -> s.is(BlockTags.BEDS) || s.is(BlockTags.DOORS) || s.is(Blocks.CHEST) || s.is(Blocks.CRAFTING_TABLE) || s.is(Blocks.FURNACE), 28, 14, x -> true) != null;
+        }
+        return base;
+    }
+
     /** Blast the enemy if there is a power for it. Returns true while that keeps him busy. */
     private boolean blast(LivingEntity e, double d) {
         if (!Powers.ON) return false;
         if (held != null) { lookAt(e.getBoundingBox().getCenter()); return true; }
         if (powerPause > 0) { powerPause--; return false; }
         if (ticks % 5 != 0 || !v.hasLineOfSight(e)) return false;
-        Powers.Power p = Powers.usable(v).stream().filter(x -> x.offensive() && !x.cooling() && (!x.on() || x.press() != Powers.Press.TOGGLE) && d <= x.range() && (d > 3 || x.range() < 6)).max(Comparator.comparingDouble(Powers.Power::range)).orElse(null);
+        ServerPlayer o = owner();
+        boolean friend = o != null && o.level() == v.level(), base = nearBase();
+        // Never through the player, and nothing that wrecks the terrain at home or next to him.
+        if (friend && o.getBoundingBox().inflate(0.8).clip(v.getEyePosition(), e.getBoundingBox().getCenter()).isPresent()) return false;
+        boolean careful = base || friend && o.distanceTo(e) < 8;
+        java.util.List<Powers.Power> all = Powers.usable(v).stream().filter(x -> x.attack() > 0 && !x.cooling() && (!x.on() || x.press() != Powers.Press.TOGGLE) && d <= x.range() && !(careful && x.destroys())).toList();
+        // Better powers more often, but not always the same one.
+        Powers.Power p = all.stream().max(Comparator.comparingDouble(x -> x.attack() * (0.5 + v.getRandom().nextDouble()))).orElse(null);
+        if (p == null || v.getRandom().nextInt(6) == 0) {
+            // Get another attack ready, for add-ons where you select one first.
+            Powers.Power pick = Powers.usable(v).stream().filter(x -> x.picksAttack() && !x.cooling() && ticks - picked.getOrDefault(x.key(), -9999) > 400 && !(careful && x.destroys())).findAny().orElse(null);
+            if (pick != null) { picked.put(pick.key(), ticks); VincentMod.LOG.info("Vincent gets {} ready", pick.name()); use(pick, 1); powerPause = 6; return false; }
+        }
         if (p == null) { powerPause = 10; return false; }
         lookAt(e.getBoundingBox().getCenter());
         Vec3 to = e.getBoundingBox().getCenter().subtract(v.getEyePosition()).normalize();
         if (v.getLookAngle().dot(to) < 0.985) return true;
         VincentMod.LOG.info("Vincent uses {} on {}", p.name(), e.getName().getString());
         use(p, 30);
-        powerPause = 25;
+        judge(p, e);
+        powerPause = p.skill() ? 25 : 40;
         return true;
     }
 

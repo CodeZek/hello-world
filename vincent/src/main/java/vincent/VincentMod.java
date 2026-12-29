@@ -95,6 +95,7 @@ public final class VincentMod {
 
     @SubscribeEvent public void stopping(ServerStoppingEvent e) {
         brain.memory.save();
+        if (brain.library.dirty) brain.library.save();
     }
 
     @SubscribeEvent public void stopped(ServerStoppedEvent e) { vincent = null; server = null; joinIn = -1; heard.clear(); }
@@ -115,6 +116,7 @@ public final class VincentMod {
             while (!heard.isEmpty() && server.getTickCount() >= heard.peek().at) { Heard h = heard.poll(); brain.heard(h.from, h.text); }
             brain.tick(vincent);
             if (++saveIn % 6000 == 0) brain.memory.save();
+            if (saveIn % 1200 == 0 && brain.library.dirty) brain.library.save();
         }
     }
 

@@ -5,7 +5,7 @@ Zijn "brein" draait gratis op je eigen (Shadow-)pc via [Ollama](https://ollama.c
 
 ## Installeren
 
-1. Zet `vincent-1.20.1-0.2.0.jar` in je `mods`-map (Forge 1.20.1).
+1. Zet `vincent-1.20.1-0.3.0.jar` in je `mods`-map (Forge 1.20.1).
 2. Installeer Ollama op dezelfde pc als Minecraft en start het.
 3. Open een wereld. Vincent komt na een paar seconden binnen.
 4. Typ één keer `/vincent brain download`. Het model (`qwen3.5:9b`, 6,6 GB) wordt dan opgehaald.
@@ -54,7 +54,20 @@ Machines met vloeistoffen, en bouwsels van meerdere blokken, kan hij nog niet be
 | `fly` / `land` | vliegt met je mee of landt |
 | `upgrade your powers` | koopt een upgrade als hij die kan betalen (doet hij ook vanzelf) |
 
-In gevechten gebruikt hij aanvalskrachten uit zichzelf. Van elke addon leest hij welke krachten er zijn en hoe je eraan komt.
+| `transform into heatblast` / `transform` | gebruikt een transformatie, ook uit een keuzewiel |
+
+In gevechten gebruikt hij aanvalskrachten uit zichzelf. Hij herkent ze aan de naam en aan de addonbestanden (welke krachten schade doen).
+Technieken die hij niet kent, probeert hij twee keer uit; daarna gebruikt hij alleen wat echt werkte. Dat onthoudt hij voor alle werelden
+in `config/vincent/mods.json`. Krachten die het terrein slopen gebruikt hij niet bij je huis of vlak bij jou, tenzij je erom vraagt.
+
+Krachten met een toets, uit een keuzewiel en via een chatwoord werken alle drie. Voorwerpen in Curios-vakken (armband, horloge, ring) doet
+hij om met `wear the ...`. Is een kracht nog vergrendeld, dan zegt hij dat. Is een kracht van een addon kapot, dan legt hij die af in plaats van
+dat je spel crasht.
+
+Getest met onder andere FSang18's Heroes, Alien Evolution, Powerborne Heroes, One Punch Man, Cosmos Heroes, Ninjago, Arrzee's Multiverse,
+Echoes of Power, Reborn Heroes en Lantern Corps. De pakken van Satsu's Iron Man addon kan hij nog niet activeren.
+Moet je bij een addon eerst een aanval kiezen en dan pas gebruiken (zoals bij FSang18), dan doet hij beide stappen zelf. Krachten die je met punten
+of ervaring koopt, koopt hij vanzelf als hij genoeg heeft.
 
 Overige commando's: `/vincent status`, `join`, `leave`, `come` (teleporteert), `stop`, `study` (leer alle mods nu), `brain model <naam>` (ander model), `guides <vraag>`, `lookup <naam>`, `forget`, `brain`.
 

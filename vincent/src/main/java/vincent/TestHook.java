@@ -54,8 +54,60 @@ public final class TestHook {
             if (!now.equals(last) || t % 400 == 0) VincentMod.LOG.info("T{} {} hp{} food{} | {} | {} | {}", t, v.blockPosition().toShortString(), Math.round(v.getHealth()), v.getFoodData().getFoodLevel(), now + " " + v.bot.nav.debug(), v.bot.inv.summary(10), armor(v) + (Powers.flying(v) ? " FLYING" : ""));
             last = now;
         }
+        if (bulk != null && v != null) bulk(v);
         if (t >= limit) { VincentMod.LOG.info("TEST {} END", name); s.halt(false); }
     }
+
+    private List<String> bulk;
+    private int phase, bulked, withKeys, withAttack, used, effective;
+    private net.minecraft.world.entity.monster.Husk dummy;
+    private final Map<String, Integer> flying = new TreeMap<>();
+    private final Map<String, int[]> perMod = new TreeMap<>();
+
+    /** Give him every power in turn, put up a tough target and see whether he uses something that works. */
+    private void bulk(Vincent v) {
+        if (phase == 0) {
+            if (dummy != null) dummy.discard();
+            if (bulked >= bulk.size()) { report(); bulk = null; return; }
+            v.setHealth(20);
+            v.getFoodData().setFoodLevel(20);
+            v.removeAllEffects();
+            if (Powers.flying(v)) Powers.fly(v, false);
+            v.connection.teleport(friend.getX() + 3, friend.getY(), friend.getZ() + 3, 0, 0);
+            v.hasChangedDimension();
+            v.bot.endTaskQuietly();
+            Hero.grant(v, bulk.get(bulked));
+        }
+        if (phase == 12) {
+            dummy = EntityType.HUSK.create(v.level());
+            dummy.setPos(v.getX(), v.getY(), v.getZ() + 6);
+            dummy.setNoAi(true);
+            dummy.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.MAX_HEALTH).setBaseValue(1000);
+            dummy.setHealth(1000);
+            v.level().addFreshEntity(dummy);
+            var u = Powers.usable(v);
+            int[] m = perMod.computeIfAbsent(bulk.get(bulked).split(":")[0], k -> new int[6]);
+            m[0]++;
+            if (!u.isEmpty()) { m[1]++; if (u.stream().anyMatch(Powers.Power::flight)) m[5]++; }
+            if (u.stream().anyMatch(x -> x.attack() > 0)) m[2]++;
+            if (!u.isEmpty()) VincentMod.LOG.info("KEYS {} :: {}", bulk.get(bulked), u.stream().map(x -> x.name() + "=" + x.attack() + (x.flight() ? "F" : "") + (x.transformation() ? "T" : "") + (x.destroys() ? "D" : "") + (Powers.harmful.contains(x.key()) ? "h" : "")).toList());
+            v.bot.start(new Task.Kill(v.bot, dummy), "bulk", true);
+            usesBefore = VincentMod.brain.library.effects().values().stream().mapToInt(x -> x.uses).sum();
+            damageBefore = VincentMod.brain.library.effects().values().stream().mapToDouble(x -> x.damage).sum();
+        }
+        if (++phase >= 110) {
+            int[] m = perMod.get(bulk.get(bulked).split(":")[0]);
+            if (m != null && VincentMod.brain.library.effects().values().stream().mapToInt(x -> x.uses).sum() > usesBefore) m[3]++;
+            if (m != null && VincentMod.brain.library.effects().values().stream().mapToDouble(x -> x.damage).sum() > damageBefore + 1) m[4]++;
+            phase = 0;
+            bulked++;
+            if (bulked % 60 == 0) report();
+        }
+    }
+    private int usesBefore;
+    private double damageBefore;
+
+    private void report() { perMod.forEach((k, m) -> VincentMod.LOG.info("BULK {}: tried {}, with keys {}, sees attack {}, used {}, hurt target {}, flight {}", k, m[0], m[1], m[2], m[3], m[4], m[5])); }
 
     private static String armor(Vincent v) { StringJoiner j = new StringJoiner(","); v.getAllSlots().forEach(x -> { if (!x.isEmpty()) j.add(Knowledge.name(x.getItem())); }); return j.toString(); }
 
@@ -73,6 +125,8 @@ public final class TestHook {
             case "power" -> { var be = friend.level().getBlockEntity(friend.blockPosition().offset(Integer.parseInt(a[1]), Integer.parseInt(a[2]), Integer.parseInt(a[3]))); for (var d : net.minecraft.core.Direction.values()) be.getCapability(net.minecraftforge.common.capabilities.ForgeCapabilities.ENERGY, d).ifPresent(e -> VincentMod.LOG.info("power accepted {}", e.receiveEnergy(100000, false))); }
             case "look" -> VincentMod.brain.looked = friend.blockPosition().offset(Integer.parseInt(a[1]), Integer.parseInt(a[2]), Integer.parseInt(a[3]));
             case "friendfly" -> { friend.getAbilities().flying = true; friend.teleportTo(friend.serverLevel(), friend.getX() + 60, 110, friend.getZ(), 0, 0); }
+            case "prop" -> { var pm = net.threetag.palladium.util.property.EntityPropertyHandler.getHandler(v).orElseThrow(); net.threetag.palladium.util.property.PalladiumProperty pp = pm.getPropertyByName(a[1]); pp.set(v, Integer.parseInt(a[2])); VincentMod.LOG.info("prop {} = {}", a[1], pp.get(v)); }
+            case "bulk" -> { bulk = new ArrayList<>(Hero.ids(v.server)); bulk.removeIf(x -> a.length > 1 && !x.startsWith(a[1] + ":")); Collections.shuffle(bulk, new Random(7)); VincentMod.LOG.info("BULK {} powers", bulk.size()); }
             case "powers" -> VincentMod.LOG.info("POWERS {} canFly {} flying {}", Powers.usable(v).stream().map(x -> x.name() + "/" + x.type() + "/" + x.press() + (x.on() ? "/on" : "") + (x.offensive() ? "/attack" : "")).toList(), Powers.canFly(v), Powers.flying(v));
             case "cmd" -> v.server.getCommands().performPrefixedCommand(friend.createCommandSourceStack().withPermission(4), c.substring(4));
             default -> { VincentMod.LOG.info("CHAT <Friend> {}", c); VincentMod.brain.heard(friend, c); }

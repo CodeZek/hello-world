@@ -8,7 +8,7 @@ import net.minecraft.world.item.*;
 import net.minecraft.world.item.crafting.Recipe;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
-import net.threetag.palladium.condition.BuyableCondition;
+import net.threetag.palladium.condition.*;
 import net.threetag.palladium.entity.*;
 import net.threetag.palladium.item.SuitSet;
 import net.threetag.palladium.item.recipe.*;
@@ -24,28 +24,109 @@ final class Hero {
         List<Powers.Power> l = new ArrayList<>();
         for (AbilityInstance a : AbilityUtil.getInstances(e)) {
             AbilityConfiguration c = a.getConfiguration();
-            if (!a.isUnlocked() || !c.needsKey()) continue;
-            Powers.Press p = switch (c.getKeyPressType()) { case ACTION -> Powers.Press.ONCE; case ACTIVATION -> Powers.Press.TIMED; case TOGGLE -> Powers.Press.TOGGLE; case HOLD -> Powers.Press.HOLD; };
+            if (!a.isUnlocked() || c.getAbility() instanceof AbilityWheelAbility) continue;
+            boolean wheel = false;
+            ChatMessageCondition chat = null;
+            int cooldown = 0;
+            for (Condition x : c.getEnablingConditions()) {
+                if (x instanceof AbilityWheelCondition w) { wheel = true; cooldown = Math.max(cooldown, w.cooldown); }
+                else if (x instanceof ChatMessageCondition m) { chat = m; cooldown = Math.max(cooldown, m.cooldown); }
+                else if (x instanceof KeyCondition k) cooldown = Math.max(cooldown, k.cooldown);
+            }
+            if (!c.needsKey() && !wheel && chat == null) continue;
+            Powers.Press p = chat != null ? chat instanceof ChatToggleCondition ? Powers.Press.TOGGLE : Powers.Press.ONCE : wheel ? Powers.Press.ONCE
+                : switch (c.getKeyPressType()) { case ACTION -> Powers.Press.ONCE; case ACTIVATION -> Powers.Press.TIMED; case TOGGLE -> Powers.Press.TOGGLE; case HOLD -> Powers.Press.HOLD; };
             boolean cooling = p == Powers.Press.HOLD || p == Powers.Press.TOGGLE ? a.maxCooldown > 0 && a.isOnCooldown() && a.cooldown < a.maxCooldown / 4 : a.cooldown > 0;
             double range = a.getPropertyByName("max_distance") instanceof Number n ? n.doubleValue() : 14;
-            l.add(new Powers.Power(c.getId(), title(c), about(c), c.getAbility().getClass().getSimpleName(), p, a.isEnabled(), cooling, c.needsEmptyHand(), range, a));
+            l.add(new Powers.Power(a.getReference().powerId() + "/" + c.getId(), c.getId(), title(c), about(c), c.getAbility().getClass().getSimpleName(), p, a.isEnabled(), cooling, c.needsEmptyHand(), range,
+                cooldown > 0 || !c.getEnergyBarUsages().isEmpty(), chat == null ? null : chat.chatMessage, a));
         }
         return l;
     }
 
     private static String title(AbilityConfiguration c) {
         var t = c.getPropertyManager().get(Ability.TITLE);
-        return t != null ? Guides.clean(t.getString()) : c.getId().replace('_', ' ');
+        String s = t == null ? "" : Guides.clean(t.getString());
+        // Untranslated keys such as "ability.pack.hero.fire_punch": keep the telling end.
+        if (s.matches("[a-z0-9_]+(\\.[a-z0-9_-]+)+")) { String[] p = s.replaceFirst("\\.(name|title|short|name\\.short)$", "").split("\\."); s = p[p.length - 1].matches("\\d+") && p.length > 1 ? p[p.length - 2] + " " + p[p.length - 1] : p[p.length - 1]; }
+        return (s.isBlank() || s.equals("null") ? c.getId() : s).replace('_', ' ');
     }
 
     private static String about(AbilityConfiguration c) {
         AbilityDescription d = c.getPropertyManager().get(Ability.DESCRIPTION);
-        return d == null || d.get(true) == null ? "" : Guides.clean(d.get(true).getString());
+        String s = d == null || d.get(true) == null ? "" : Guides.clean(d.get(true).getString());
+        return s.equals("null") || s.matches("[a-z0-9_]+(\\.[a-z0-9_-]+)+") ? "" : s;
     }
+
+    static Set<String> ids(MinecraftServer s) { Set<String> l = new TreeSet<>(); for (Power p : PowerManager.getInstance(s.overworld()).getPowers()) if (p.getAbilities().stream().anyMatch(AbilityConfiguration::needsKey)) l.add(p.getId().toString()); return l; }
+    /** Names of powers with a key that he has but cannot use yet. */
+    static List<String> locked(LivingEntity e) { return AbilityUtil.getInstances(e).stream().filter(a -> !a.isUnlocked() && (a.getConfiguration().needsKey() || a.getConfiguration().isBuyable())).map(a -> title(a.getConfiguration())).distinct().toList(); }
+    static void reset(LivingEntity e) { SuperpowerUtil.removeAllSuperpowers(e); }
+    static void grant(LivingEntity e, String id) { SuperpowerUtil.setSuperpower(e, new ResourceLocation(id)); }
 
     static void press(LivingEntity e, Powers.Power p, boolean down) {
         AbilityInstance a = (AbilityInstance) p.handle();
-        if (a.isUnlocked()) a.keyPressed(e, down);
+        if (!a.isUnlocked()) return;
+        if (p.chat() == null) { a.keyPressed(e, down); return; }
+        if (!down) return;
+        if (e == VincentMod.vincent) VincentMod.brain.shout(p.chat());
+        for (Condition x : a.getConfiguration().getEnablingConditions()) if (x instanceof ChatMessageCondition m) m.onChat(e, a);
+    }
+
+    // ---- what do powers do ----
+
+    private static final java.util.regex.Pattern HURTS = java.util.regex.Pattern.compile("(^|\\s|\")(damage @|effect give @e|summon (minecraft:)?(fireball|small_fireball|lightning_bolt|tnt|wither_skull|arrow|spectral_arrow|dragon_fireball|evoker_fangs)|summon palladium:custom_projectile|kill @e)"),
+        BREAKS = java.util.regex.Pattern.compile("(^|\\s|\")(fill [~^\\d]|setblock [~^\\d]|summon (minecraft:)?tnt|summon (minecraft:)?(fireball|dragon_fireball))|\"explosion|block_damage"),
+        CALLS = java.util.regex.Pattern.compile("function (#?[a-z0-9_.:/-]+)");
+
+    static void study(MinecraftServer server) {
+        var rm = server.getResourceManager();
+        Map<String, String> fn = new HashMap<>();
+        rm.listResources("functions", x -> x.getPath().endsWith(".mcfunction")).forEach((id, r) -> {
+            try (var in = r.openAsReader()) {
+                StringBuilder b = new StringBuilder();
+                for (String l; (l = in.readLine()) != null; ) if (!l.startsWith("#")) b.append(l).append('\n');
+                fn.put(id.getNamespace() + ":" + id.getPath().replaceFirst("^functions/", "").replaceFirst("\\.mcfunction$", ""), b.toString());
+            } catch (Exception ignored) {}
+        });
+        Set<String> hurts = spread(fn, HURTS), breaks = spread(fn, BREAKS), h = new HashSet<>(), d = new HashSet<>();
+        rm.listResources("palladium/powers", x -> x.getPath().endsWith(".json")).forEach((id, r) -> {
+            try (var in = r.openAsReader()) {
+                JsonObject all = JsonParser.parseReader(in).getAsJsonObject().getAsJsonObject("abilities");
+                String power = id.getNamespace() + ":" + id.getPath().replaceFirst("^palladium/powers/", "").replaceFirst("\\.json$", "");
+                Set<String> hitting = new HashSet<>();
+                if (all == null) return;
+                // Often the key only starts a timer and another ability, waiting for it, does the damage.
+                for (int round = 0; round < 3; round++) for (var a : all.entrySet()) {
+                    String s = a.getValue().toString();
+                    boolean hit = s.matches("(?s).*\"type\":\"palladium:(energy_beam|energy_blast|projectile)\".*") || HURTS.matcher(s).find() || calls(s, hurts);
+                    if (hit) hitting.add(a.getKey());
+                    if (hitting.contains(a.getKey())) for (String o : all.keySet()) if (s.contains("\"ability\":\"" + o + "\"") && !o.equals(a.getKey())) hitting.add(o);
+                    if (BREAKS.matcher(s).find() || calls(s, breaks)) d.add(power + "/" + a.getKey());
+                }
+                hitting.forEach(a -> h.add(power + "/" + a));
+            } catch (Exception ignored) {}
+        });
+        Powers.harmful = h;
+        Powers.destructive = d;
+        VincentMod.LOG.info("Vincent studied {} functions: {} abilities hurt others, {} change the terrain", fn.size(), h.size(), d.size());
+    }
+
+    private static boolean calls(String s, Set<String> functions) {
+        var m = CALLS.matcher(s);
+        while (m.find()) if (functions.contains(m.group(1))) return true;
+        return false;
+    }
+
+    /** Functions that match, directly or through the functions they call. */
+    private static Set<String> spread(Map<String, String> fn, java.util.regex.Pattern p) {
+        Set<String> out = new HashSet<>();
+        fn.forEach((k, s) -> { if (p.matcher(s).find()) out.add(k); });
+        for (boolean more = true; more; ) {
+            more = false;
+            for (var e : fn.entrySet()) if (!out.contains(e.getKey()) && calls(e.getValue(), out)) { out.add(e.getKey()); more = true; }
+        }
+        return out;
     }
 
     private static FlightHandler flight(LivingEntity e) { return e instanceof PalladiumPlayerExtension x ? x.palladium$getFlightHandler() : null; }
@@ -71,15 +152,20 @@ final class Hero {
     }
 
     static String upgrade(Vincent v) {
+        AbilityInstance best = null;
+        int top = -1;
         for (AbilityInstance a : AbilityUtil.getInstances(v)) {
             BuyableCondition c = a.getConfiguration().findBuyCondition();
             if (c == null || a.isUnlocked() || a.getProperty(BuyableCondition.BOUGHT) || !c.isAvailable(v)) continue;
-            boolean ready = Ability.findParentsWithinHolder(a.getConfiguration(), a.getHolder()).stream().allMatch(AbilityInstance::isUnlocked);
-            if (!ready) continue;
-            c.buy(v, a);
-            return title(a.getConfiguration());
+            String name = (title(a.getConfiguration()) + " " + a.getConfiguration().getId()).toLowerCase(Locale.ROOT);
+            if (name.matches(".*(configure|hud|setting).*") || !Ability.findParentsWithinHolder(a.getConfiguration(), a.getHolder()).stream().allMatch(AbilityInstance::isUnlocked)) continue;
+            // Useful things first: flying, then attacks, then the rest.
+            int worth = name.matches(".*(flight|fly).*") ? 3 : name.matches(".*(heat|beam|blast|laser|strength|punch|shot).*") ? 2 : 1;
+            if (worth > top) { top = worth; best = a; }
         }
-        return null;
+        if (best == null) return null;
+        best.getConfiguration().findBuyCondition().buy(v, best);
+        return title(best.getConfiguration());
     }
 
     private static List<Powers.Suit> suits;

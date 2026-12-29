@@ -12,9 +12,13 @@ import java.util.*;
 final class Library {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
+    static final class Effect { int uses; double damage; }
+
     private static final class Data {
         Map<String, String> about = new TreeMap<>();
         Map<String, String> notes = new TreeMap<>();
+        /** What each superpower did to enemies so far. */
+        Map<String, Effect> effects = new TreeMap<>();
         /** Recipe type to block, for machines the player pointed out. */
         Map<String, String> machines = new TreeMap<>();
     }
@@ -26,6 +30,7 @@ final class Library {
 
     Map<String, String> about() { return data.about; }
     Map<String, String> notes() { return data.notes; }
+    Map<String, Effect> effects() { return data.effects; }
     Map<String, String> machines() { return data.machines; }
     int left() { return todo.size(); }
     int total() { return total; }
@@ -37,9 +42,13 @@ final class Library {
         if (data.about == null) data.about = new TreeMap<>();
         if (data.notes == null) data.notes = new TreeMap<>();
         if (data.machines == null) data.machines = new TreeMap<>();
+        if (data.effects == null) data.effects = new TreeMap<>();
     }
 
+    boolean dirty;
+
     void save() {
+        dirty = false;
         try { Files.createDirectories(file.getParent()); Files.writeString(file, GSON.toJson(data)); }
         catch (Exception e) { VincentMod.LOG.warn("Could not save {}: {}", file, e.toString()); }
     }

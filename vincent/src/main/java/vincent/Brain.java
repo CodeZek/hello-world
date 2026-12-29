@@ -153,7 +153,7 @@ public final class Brain {
             library.plan(guides);
             var known = library.pages();
             if (!known.isEmpty()) CompletableFuture.runAsync(() -> guides.addAll(known), VincentMod.POOL);
-            try { var p = Powers.pages(VincentMod.server); if (!p.isEmpty()) CompletableFuture.runAsync(() -> guides.addAll(p), VincentMod.POOL); } catch (RuntimeException | LinkageError e) { VincentMod.LOG.warn("Could not read the Palladium powers", e); }
+            try { var p = Powers.pages(VincentMod.server); var srv = VincentMod.server; CompletableFuture.runAsync(() -> { guides.addAll(p); Powers.study(srv); }, VincentMod.POOL); } catch (RuntimeException | LinkageError e) { VincentMod.LOG.warn("Could not read the Palladium powers", e); }
         }
         if (!VincentMod.WEB.get()) return;
         var m = library.next();
@@ -271,7 +271,17 @@ public final class Brain {
     private String handle(Bot b, ServerPlayer from, String t) {
         if (t.matches("(fly|fly up|fly with me|take off|let'?s fly|vlieg|vlieg mee|vlieg met mij mee)")) return act(b, from, "fly", "", 1);
         if (t.matches("(land|land here|stop flying|come down|landen|land maar)")) return act(b, from, "land", "", 1);
-        if (t.matches("(take off|remove|trek|doe) .*\\b(suit|armou?r|pak|harnas)( uit| off)?")) { b.inv.noSuit = true; return b.inv.undress() ? "taking your suit off" : null; }
+        if (t.matches("(take off|remove|trek|doe) .*\\b(suit|armou?r|pak|harnas)( uit| off)?")) {
+            Powers.Power off = Powers.usable(b.v).stream().filter(x -> x.transformation() && x.name().toLowerCase(Locale.ROOT).matches(".*(armou?r|suit).*")).findFirst().orElse(null);
+            if (off != null) return act(b, from, "power", off.name(), 1);
+            b.inv.noSuit = true;
+            return b.inv.undress() ? "taking your suit off" : null; }
+        Matcher form = Pattern.compile("^(?:transform|turn|change|morph|verander)(?: yourself| je)?(?: into| to| in)?(?: an?| the| een| de)? ?(.*)$").matcher(t);
+        if (Powers.ON && form.matches()) {
+            String into = form.group(1);
+            Powers.Power p = into.isBlank() ? Powers.usable(b.v).stream().filter(Powers.Power::transformation).findFirst().orElse(null) : Powers.match(Powers.usable(b.v), Powers.Power::name, into);
+            if (p != null) return act(b, from, "power", p.name(), 1);
+        }
         if (t.matches("(suit up|put on (your|a|the) suit|(trek|doe) je pak aan)")) return act(b, from, "wear", "", 1);
         Matcher m = Pattern.compile("^(?:wear|put on|equip|change into|trek|doe)(?: your| the| a| je| het| de)? (.+?)(?: aan)?$").matcher(t);
         if (m.matches() && !t.contains(" in ")) return act(b, from, "wear", m.group(1), 1);
@@ -353,7 +363,7 @@ public final class Brain {
             }
             case "stop" -> { b.endTaskQuietly(); return "stopping"; }
             case "fly" -> {
-                if (!Powers.canFly(b.v) && Powers.usable(b.v).stream().noneMatch(Powers.Power::flight)) return null;
+                if (!Powers.canFly(b.v) && Powers.usable(b.v).stream().noneMatch(Powers.Power::flight)) return locked(b, "flight", "fly");
                 b.endTaskQuietly();
                 b.mode = Bot.Mode.FOLLOW;
                 b.walkUntil = 0;
@@ -373,15 +383,21 @@ public final class Brain {
                 Powers.Suit s = q.isEmpty() || q.matches("(your |a |my )?(suit|armou?r|pak)")
                     ? suits.stream().filter(x -> x.pieces().stream().anyMatch(i -> b.inv.count(i) > 0)).max(Comparator.comparingLong(x -> x.pieces().stream().filter(i -> b.inv.count(i) > 0).count())).orElse(null)
                     : Powers.match(suits, Powers.Suit::name, q);
-                List<Item> pieces = s != null ? s.pieces() : b.inv.all().stream().map(net.minecraft.world.item.ItemStack::getItem).filter(i -> net.minecraft.world.entity.LivingEntity.getEquipmentSlotForItem(new net.minecraft.world.item.ItemStack(i)).isArmor())
+                List<Item> pieces = s != null ? s.pieces() : b.inv.all().stream().filter(x -> !x.isEmpty()).filter(x -> net.minecraft.world.entity.LivingEntity.getEquipmentSlotForItem(x).isArmor() || Curio.fits(b.v, x)).map(net.minecraft.world.item.ItemStack::getItem)
                     .filter(i -> Powers.match(List.of(i), Knowledge::name, q) != null).distinct().toList();
-                if (pieces.isEmpty()) return null;
+                if (pieces.isEmpty()) {
+                    // Some suits are not clothes but a power, such as nano armor.
+                    Powers.Power up = q.isEmpty() ? Powers.usable(b.v).stream().filter(Powers.Power::transformation).findFirst().orElse(null) : Powers.match(Powers.usable(b.v), Powers.Power::name, q);
+                    if (up == null) return locked(b, q.isEmpty() ? "enable armor suit" : q, "suit up");
+                    b.start(new Task.UsePower(b, up, null), "suit up with " + up.name(), true);
+                    return "suiting up with " + up.name();
+                }
                 b.start(new Task.Wear(b, pieces), "put on the " + (s != null ? s.name() + " suit" : q), true);
                 return "putting on the " + (s != null ? s.name() + " suit" : q);
             }
             case "power" -> {
                 Powers.Power p = Powers.match(Powers.usable(b.v), Powers.Power::name, target);
-                if (p == null) return null;
+                if (p == null) return locked(b, target, "use " + target);
                 if (p.flight()) return act(b, from, "fly", "", 1);
                 b.start(new Task.UsePower(b, p, looked), "use your power " + p.name(), true);
                 return "using your power " + p.name();
@@ -467,6 +483,14 @@ public final class Brain {
         }));
     }
 
+    /** Explain it when the power is there but not available yet. */
+    private static String locked(Bot b, String name, String what) {
+        String l = Powers.match(Powers.locked(b.v), x -> x, name);
+        if (l == null) return null;
+        b.start(new Task.Cannot(b, l + " is still locked, I need more experience or something else for it"), what, true);
+        return "checking " + l;
+    }
+
     // ---- thinking ----
 
     private void think(String happened, String chat, boolean handled) {
@@ -535,6 +559,9 @@ public final class Brain {
         v.server.getPlayerList().broadcastSystemMessage(Component.literal("<" + Vincent.NAME + "> " + text), false);
     }
 
+    /** Say exactly this, for powers that listen to chat. */
+    void shout(String text) { Vincent v = VincentMod.vincent; if (v != null) v.server.getPlayerList().broadcastSystemMessage(Component.literal("<" + Vincent.NAME + "> " + text), false); }
+
     private String context(Vincent v, String topic) {
         ServerPlayer o = v.bot.owner();
         StringBuilder b = new StringBuilder("STATUS\n");
@@ -553,7 +580,8 @@ public final class Brain {
         }
         if (Powers.ON) {
             StringJoiner p = new StringJoiner(", ");
-            Powers.usable(v).stream().limit(12).forEach(x -> p.add(x.name() + (x.on() ? " (on)" : x.cooling() ? " (recharging)" : "")));
+            Set<String> names = new HashSet<>();
+            Powers.usable(v).stream().filter(x -> x.attack() > 0 || x.picksAttack() || x.flight() || x.transformation() || x.skill() || !x.about().isEmpty()).sorted(Comparator.comparingDouble(x -> -x.attack())).limit(16).filter(x -> names.add(x.name())).forEach(x -> p.add(x.name() + (x.on() ? " (on)" : x.cooling() ? " (recharging)" : "")));
             if (p.length() > 0) b.append("Your superpowers: ").append(p).append(Powers.flying(v) ? ". You are flying" : "").append(".\n");
         }
         Map<String, Integer> near = new TreeMap<>();

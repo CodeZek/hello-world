@@ -170,6 +170,7 @@ public final class Inv {
         int at = slot(s -> s.is(i));
         if (at < 0) return;
         ItemStack s = raw().items.get(at);
+        if (Curio.fits(v, s) && Curio.wear(v, x -> x.is(i))) return;
         EquipmentSlot e = net.minecraft.world.entity.Mob.getEquipmentSlotForItem(s);
         if (!e.isArmor()) return;
         raw().items.set(at, v.getItemBySlot(e));
@@ -186,7 +187,7 @@ public final class Inv {
             give(s);
             any = true;
         }
-        return any;
+        return Curio.takeOff(v) | any;
     }
 
     void wearBestArmor() {

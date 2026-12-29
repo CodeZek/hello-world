@@ -23,6 +23,7 @@ dependencies {
     minecraft 'net.minecraftforge:forge:1.20.1-47.4.0'
     // Optional at runtime; only needed to compile the links with these mods.
     compileOnly fg.deobf('maven.modrinth:threetag-palladium:4.5.4+1.20.1-forge')
+    compileOnly fg.deobf('maven.modrinth:curios:IPQlZkz1')
     compileOnly fg.deobf('maven.modrinth:jei:9jqubC9n')
 }
 processResources { inputs.property 'v', version; filesMatching('META-INF/mods.toml') { expand mod_version: version } }

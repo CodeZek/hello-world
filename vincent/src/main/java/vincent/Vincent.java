@@ -60,7 +60,21 @@ public final class Vincent extends ServerPlayer {
         }
         super.tick();
         if (isAlive() && !isRemoved()) bot.tick();
-        doTick();
+        try { doTick(); } catch (RuntimeException e) { broken(e); }
+    }
+
+    private int faults, lastFault = -1000;
+
+    /** A broken item or power of some mod must not take the player's whole game down because Vincent wears it. */
+    private void broken(RuntimeException e) {
+        if (tickCount - lastFault > 200) faults = 0;
+        lastFault = tickCount;
+        if (++faults > 5) { VincentMod.onServer(VincentMod::leave); return; }
+        VincentMod.LOG.error("Something Vincent wears or holds is broken; he puts it away", e);
+        Powers.reset(this);
+        bot.inv.noSuit = true;
+        bot.inv.undress();
+        if (faults == 1) VincentMod.brain.event("One of your powers or items is bugged, so you took everything off.", 1, "Whoa, that thing is bugged. Taking it off.");
     }
 
     @Override public Entity changeDimension(ServerLevel level, ITeleporter teleporter) {
