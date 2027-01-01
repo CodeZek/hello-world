@@ -1,0 +1,26 @@
+modLoader="javafml"
+loaderVersion="[47,)"
+license="All Rights Reserved (add-on, persoonlijk gebruik)"
+[[mods]]
+modId="tenrings_ascension"
+version="${version}"
+displayName="Ten Rings: Ascension"
+description='''Onofficiële add-on voor Ten Rings - Doomsday: tien bewakers, tien ringen en tien cinematische skills.'''
+[[dependencies.tenrings_ascension]]
+modId="forge"
+mandatory=true
+versionRange="[47.3,48)"
+ordering="NONE"
+side="BOTH"
+[[dependencies.tenrings_ascension]]
+modId="minecraft"
+mandatory=true
+versionRange="[1.20.1,1.20.2)"
+ordering="NONE"
+side="BOTH"
+[[dependencies.tenrings_ascension]]
+modId="tenrings"
+mandatory=true
+versionRange="[0.18.0,0.19)"
+ordering="AFTER"
+side="BOTH"

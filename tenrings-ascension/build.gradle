@@ -1,0 +1,71 @@
+plugins {
+    id 'java'
+    id 'net.neoforged.moddev.legacyforge' version '2.0.152'
+}
+
+version = mod_version
+group = 'nl.ascension'
+base { archivesName = 'tenrings-ascension-forge-1.20.1' }
+java.toolchain.languageVersion = JavaLanguageVersion.of(17)
+
+sourceSets {
+    // Alleen voor ontwikkeling: speelt skills en bosses automatisch af en maakt screenshots. Zit niet in de jar.
+    dev {
+        compileClasspath += main.output
+        runtimeClasspath += main.output
+    }
+}
+configurations {
+    devCompileClasspath.extendsFrom compileClasspath
+    devRuntimeClasspath.extendsFrom runtimeClasspath
+}
+
+repositories {
+    maven { url = 'https://cursemaven.com'; content { includeGroup 'curse.maven' } }
+    mavenCentral()
+}
+
+legacyForge {
+    version = '1.20.1-47.4.10'
+    mods {
+        tenrings_ascension { sourceSet sourceSets.main }
+        ascension_dev { sourceSet sourceSets.dev }
+    }
+    runs {
+        configureEach { systemProperty 'forge.logging.console.level', 'info' }
+        client { client(); gameDirectory = file('run/client') }
+        gameTest { // laadt de mod als dedicated server en sluit daarna af
+            type = 'gameTestServer'
+            gameDirectory = file('run/gametest')
+            loadedMods = [project.legacyForge.mods.tenrings_ascension]
+        }
+        server { server(); programArgument '--nogui'; gameDirectory = file('run/server') }
+        demo {
+            client()
+            sourceSet = sourceSets.dev
+            gameDirectory = file('run/demo')
+            systemProperty 'ascension.shaders', file('src/main/resources/assets/tenrings_ascension/shaders/fx').path
+            if (providers.gradleProperty('flat').present) systemProperty 'ascension.flat', 'true'
+            programArguments.addAll '--username', 'Dev', '--width', '854', '--height', '480'
+        }
+    }
+}
+
+mixin {
+    add sourceSets.main, 'tenrings_ascension.refmap.json'
+    config 'tenrings_ascension.mixins.json'
+}
+
+dependencies {
+    annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
+    // Ten Rings - Doomsday 0.18.0 (Forge 1.20.1); wordt niet meegeleverd.
+    modImplementation 'curse.maven:ten-rings-1901051:10627954'
+}
+
+processResources {
+    def props = [version: mod_version]
+    inputs.properties props
+    filesMatching('META-INF/mods.toml') { expand props }
+}
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+jar { manifest.attributes(['MixinConfigs': 'tenrings_ascension.mixins.json']) }

@@ -1,0 +1,37 @@
+{
+ "charge": {
+  "sounds": [
+   "tenrings_ascension:charge"
+  ]
+ },
+ "impact": {
+  "sounds": [
+   "tenrings_ascension:impact"
+  ]
+ },
+ "whirl": {
+  "sounds": [
+   "tenrings_ascension:whirl"
+  ]
+ },
+ "beam": {
+  "sounds": [
+   "tenrings_ascension:beam"
+  ]
+ },
+ "chime": {
+  "sounds": [
+   "tenrings_ascension:chime"
+  ]
+ },
+ "time_stop": {
+  "sounds": [
+   "tenrings_ascension:time_stop"
+  ]
+ },
+ "slash": {
+  "sounds": [
+   "tenrings_ascension:slash"
+  ]
+ }
+}
