@@ -35,19 +35,19 @@ public final class Renderers {
     private static final Map<RingType, ModelLayerLocation> LAYERS = new EnumMap<>(RingType.class);
 
     static {
-        for (RingType r : RingType.ALL) LAYERS.put(r, new ModelLayerLocation(Ascension.id("guardian_" + r.id()), "main"));
+        for (RingType r : RingType.BOSSES) LAYERS.put(r, new ModelLayerLocation(Ascension.id("guardian_" + r.id()), "main"));
     }
 
     private Renderers() {}
 
     @SubscribeEvent
     public static void layers(EntityRenderersEvent.RegisterLayerDefinitions e) {
-        for (RingType r : RingType.ALL) e.registerLayerDefinition(LAYERS.get(r), () -> GuardianModel.layer(r));
+        for (RingType r : RingType.BOSSES) e.registerLayerDefinition(LAYERS.get(r), () -> GuardianModel.layer(r));
     }
 
     @SubscribeEvent
     public static void renderers(EntityRenderersEvent.RegisterRenderers e) {
-        for (RingType r : RingType.ALL) e.registerEntityRenderer(Ascension.GUARDIANS.get(r.ordinal()).get(), c -> new Guardian(c, r));
+        for (RingType r : RingType.BOSSES) e.registerEntityRenderer(Ascension.GUARDIANS.get(r.boss()).get(), c -> new Guardian(c, r));
         e.registerEntityRenderer(Ascension.PROJECTILE.get(), Nothing::new);
     }
 
@@ -95,16 +95,25 @@ public final class Renderers {
             boolean intro = e.action() == RingGuardian.Action.INTRO;
             if (intro && t < 30) return; // nog achter de poort
             if (e.deathTime > 62) return; // opgelost in licht
+            boolean blink = e.action() == RingGuardian.Action.BLINK && t > 6 && t < 12;
+            if (blink) {
+                halo(e, partial, .02);
+                return;
+            }
             pose.pushPose();
-            if (intro && t < 44) pose.translate(0, 27 * (1 - Scenes.in((t - 30) / 14)), 0);
+            if (intro && t < 44) pose.translate(0, 27 * (1 - Stage.in((t - 30) / 14)), 0);
             super.render(e, yaw, partial, pose, buf, Math.max(light, LightTexture.pack(6, 0)));
             pose.popPose();
-            halo(e, partial);
+            halo(e, partial, e.action() == RingGuardian.Action.BLINK ? Math.max(Stage.s(6, 2, t), Stage.s(11, 17, t)) : 1);
         }
 
         /** Ringen die om de bewaker zweven: zoveel als zijn rang. */
-        private void halo(RingGuardian e, float partial) {
+        private void halo(RingGuardian e, float partial, double size) {
             if (!Casts.collecting()) return;
+            if (e.first()) {
+                crown(e, partial, size);
+                return;
+            }
             Fx fx = Casts.FX;
             float age = e.tickCount + partial;
             Vec3 at = e.getPosition(partial);
@@ -116,6 +125,43 @@ public final class Renderers {
             }
             if (rage > 0) fx.sparks(Fx.RISE, ring.colorA, ring.colorB, at, 160, .04).p(.9 * s, 2.6 * s, .014, 0).seed(e.getId());
             fx.light(at.add(0, 1.4 * s, 0), 7 * s, ring.colorA, .55 + .5 * rage);
+        }
+
+        /** De Eerste Drager: alle tien de ringen als zonnekroon achter de rug; het actieve element licht op. */
+        private void crown(RingGuardian e, float partial, double size) {
+            Fx fx = Casts.FX;
+            float age = e.tickCount + partial;
+            double yaw = Math.toRadians(Mth.rotLerp(partial, e.yBodyRotO, e.yBodyRot)), sc = ring.scale;
+            Vec3 front = new Vec3(-Math.sin(yaw), 0, Math.cos(yaw)), side = new Vec3(-front.z, 0, front.x), at = e.getPosition(partial);
+            int phase = e.phase();
+            RingType now = e.element();
+            Vec3 mid = at.add(0, 1.75 * sc + getModel().height * sc * .6, 0).subtract(front.scale(.62 * sc));
+            double wide = 1.28 * sc * size;
+            for (int i = 0; i < 10; i++) {
+                RingType r = RingType.ALL[i];
+                double a = i * Math.PI / 5 + age * (.012 + .008 * phase), live = r == now ? 1 : 0;
+                Vec3 p = mid.add(side.scale(Math.cos(a) * wide)).add(0, Math.sin(a) * wide, 0);
+                fx.ring(r.colorA, r.colorB, p, (.21 + .11 * live) * sc * (.3 + .7 * size), .03 * sc, 1.5 + 1.6 * live).along(front).ry(age * .1).alpha(size);
+                if (live > 0) fx.glow(r.colorA, r.colorB, p, .7 * sc, 2).alpha(.8 * size);
+            }
+            fx.ring(ring.colorA, ring.colorB, mid, wide, .022 * sc, 2).along(front).alpha(size);
+            fx.draw(Fx.DISC, Fx.RUNE, now.colorA, now.colorB, mid.subtract(front.scale(.08))).pr(1).along(front).ry(-age * .01).scale(wide * .93).alpha(.5 * size);
+            if (size < .9) fx.sparks(Fx.BURST, now.colorA, now.colorB, at.add(0, 1.2 * sc, 0), 400, .05).p(6, 2, 0, 0).pr(1 - size).seed(3);
+            if (phase > 1) {
+                fx.sparks(Fx.RISE, now.colorA, now.colorB, at, 260, .05).p(1.2 * sc, 3.2 * sc, .014, 0).seed(4).alpha(size);
+                for (int i = 0; i < 3; i++) { // linten van het actieve element
+                    java.util.List<Vec3> w = new java.util.ArrayList<>();
+                    for (int j = 0; j < 9; j++) {
+                        double b = age * .09 + i * 2.09 - j * .28;
+                        w.add(at.add(Math.cos(b) * 1.15 * sc, sc * (.25 + i * .5 + .12 * j), Math.sin(b) * 1.15 * sc));
+                    }
+                    fx.ribbon(now.colorA, now.colorB, w, .09 * sc, .01).alpha(.9 * size);
+                }
+            }
+            double near = Mth.clamp(1.4 - at.distanceTo(fx.cam) / 40, 0, 1);
+            fx.dark = Math.max(fx.dark, (float) ((phase - 1) * .16 * near));
+            if (phase == 3) Stage.wings(fx, at.add(0, 1.5 * sc + getModel().height * sc, 0).subtract(front.scale(.3 * sc)), front.scale(-1), side, 3.1 * sc, size, Math.sin(age * .1), now.colorA, ring.colorA, 1.1 * size);
+            fx.light(at.add(0, 1.6 * sc, 0), 9 * sc, now.colorA, (.6 + .2 * phase) * size);
         }
 
         @Override

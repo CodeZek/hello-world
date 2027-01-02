@@ -20,7 +20,7 @@ import org.lwjgl.opengl.GL32C;
 final class Fx {
     // Materialen uit fx.fsh
     static final int METAL = 0, ENERGY = 1, SHOCK = 2, SHIELD = 3, FIRE = 4, ICE = 5, ROCK = 6, RIBBON = 7, GLOW = 8, VOID = 9, ACCRETION = 10,
-        RUNE = 11, SMOKE = 12, WATER = 13, DOME = 14, WIND = 15, CUT = 16, SCALES = 17;
+        RUNE = 11, SMOKE = 12, WATER = 13, DOME = 14, WIND = 15, CUT = 16, SCALES = 17, AURORA = 18, CORONA = 19, FIRESPIN = 20;
     // Vormen
     static final int TORUS = 0, TUBE = 1, DISC = 2, SPHERE = 3, QUAD = 4, WAVE = 5, SHARD = 6, STONE = 7, ARC = 8, BLOCK = 9;
     // Deeltjesbewegingen uit spark.vsh
@@ -35,6 +35,7 @@ final class Fx {
         double scaleLater = 1;
 
         Draw p(double a, double b, double c, double d) { p0 = (float) a; p1 = (float) b; p2 = (float) c; p3 = (float) d; return this; }
+        Draw material(int m) { mode = m; return this; }
         Draw pr(double v) { pr = (float) v; return this; }
         Draw alpha(double v) { alpha = (float) v; return this; }
         Draw seed(double v) { seed = (float) v; return this; }

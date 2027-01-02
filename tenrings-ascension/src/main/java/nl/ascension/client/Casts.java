@@ -28,8 +28,10 @@ import net.minecraftforge.event.TickEvent;
 import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
+import nl.ascension.Ascended;
 import nl.ascension.Ascension;
 import nl.ascension.Config;
+import nl.ascension.HeartItem;
 import nl.ascension.Net;
 import nl.ascension.RingItem;
 import nl.ascension.RingProjectile;
@@ -39,7 +41,7 @@ import org.joml.Matrix4f;
 /** Clientstaat: lopende scènes, gevarenzones, ringen per speler en cooldowns. */
 @Mod.EventBusSubscriber(modid = Ascension.ID, value = Dist.CLIENT)
 public final class Casts {
-    static final int ABSORB_LENGTH = 72;
+    static final int ABSORB_LENGTH = 72, PHASE_LENGTH = 106, LEVEL_LENGTH = 44;
 
     static final class Active {
         final Net.Scene msg;
@@ -58,11 +60,18 @@ public final class Casts {
                 case Net.ABSORB -> ABSORB_LENGTH;
                 case Net.DESCEND -> 90;
                 case Net.DEFEAT -> 94;
+                case Net.TRANSFORM -> Ascended.SCENE;
+                case Net.PHASE -> PHASE_LENGTH;
+                case Net.LEVEL -> LEVEL_LENGTH;
                 default -> RingType.of(msg.scene()).duration;
             };
         }
 
-        boolean skill() { return msg.scene() < 10; }
+        /** Ringskill, fusie of het oordeel van de Eerste Drager. */
+        boolean skill() { return msg.scene() < Net.ABSORB; }
+        /** Scènes waarin de uitvoerder een houding aanneemt en de filmcamera meekijkt. */
+        boolean film() { return skill() || msg.scene() == Net.ABSORB || msg.scene() == Net.TRANSFORM; }
+        boolean still() { return skill() || msg.scene() == Net.TRANSFORM; }
         float yaw() { return (float) Math.toDegrees(Math.atan2(forward.z, forward.x)) - 90; }
     }
 
@@ -81,7 +90,14 @@ public final class Casts {
     private static final List<Active> ACTIVE = new ArrayList<>();
     private static final List<Spot> SPOTS = new ArrayList<>();
     private static final Map<Integer, Integer> RINGS = new HashMap<>();
-    static final int[] COOLDOWN = new int[10], COOLDOWN_MAX = new int[10];
+    /** Resterende tijd van de Ascended-vorm per speler: {nu, totaal}. */
+    private static final Map<Integer, int[]> FORMS = new HashMap<>();
+    /** Tien ringen en daarachter de Ascended-vorm. */
+    static final int[] COOLDOWN = new int[11], COOLDOWN_MAX = new int[11];
+    static int[] xp = new int[10];
+    static boolean ascended;
+    /** De laatst gebruikte ring, en hoe lang zijn partner nog een combo geeft. */
+    static int comboRing, comboTicks, comboMax;
     private static ClientLevel world;
     private static boolean captured;
     /** Alleen voor ontwikkeling: zet alle scènes vast op dit tijdstip. */
@@ -101,7 +117,17 @@ public final class Casts {
         if (mc.level == null || mc.player == null) return;
         if (msg instanceof Net.Rings r) {
             RINGS.put(r.entity(), r.count());
-            if (r.entity() == mc.player.getId()) Hud.ringsChanged(r.count());
+            if (r.entity() == mc.player.getId()) {
+                xp = r.xp();
+                ascended = r.form();
+                Hud.ringsChanged(r.count());
+            }
+        } else if (msg instanceof Net.Combo c) {
+            comboRing = c.ring();
+            comboTicks = comboMax = c.ticks();
+        } else if (msg instanceof Net.Form f) {
+            if (f.ticks() > 0) FORMS.put(f.entity(), new int[] {f.ticks(), f.total()});
+            else FORMS.remove(f.entity());
         } else if (msg instanceof Net.Cooldown c) {
             COOLDOWN[c.ring()] = COOLDOWN_MAX[c.ring()] = c.ticks();
         } else if (msg instanceof Net.Scene s) {
@@ -119,13 +145,23 @@ public final class Casts {
     }
 
     static Active of(Entity e) {
-        for (Active a : ACTIVE) if (a.msg.caster() == e.getId() && (a.skill() || a.msg.scene() == Net.ABSORB)) return a;
+        for (Active a : ACTIVE) if (a.msg.caster() == e.getId() && a.film()) return a;
         return null;
     }
 
     static Active own() {
-        for (Active a : ACTIVE) if (a.own) return a;
+        for (Active a : ACTIVE) if (a.own && a.film()) return a;
         return null;
+    }
+
+    /** {resterend, totaal} van de Ascended-vorm, of null. */
+    static int[] form(Entity e) {
+        return FORMS.get(e.getId());
+    }
+
+    /** De ring die nu een combo zou geven, of null. */
+    static RingType partner() {
+        return comboTicks > 0 ? RingType.of(comboRing).partner() : null;
     }
 
     /** De eigen scène als de filmcamera aan staat. */
@@ -147,10 +183,14 @@ public final class Casts {
             world = mc.level;
             ACTIVE.clear();
             SPOTS.clear();
+            FORMS.clear();
+            comboTicks = 0;
             if (world == null) RINGS.clear();
         }
         if (mc.level == null || mc.player == null || mc.isPaused()) return;
-        for (int i = 0; i < 10; i++) if (COOLDOWN[i] > 0) COOLDOWN[i]--;
+        for (int i = 0; i < COOLDOWN.length; i++) if (COOLDOWN[i] > 0) COOLDOWN[i]--;
+        if (comboTicks > 0) comboTicks--;
+        FORMS.values().removeIf(f -> --f[0] <= 0);
         Hud.tick();
         for (Iterator<Spot> it = SPOTS.iterator(); it.hasNext();) {
             Spot s = it.next();
@@ -169,7 +209,7 @@ public final class Casts {
                 it.remove();
                 continue;
             }
-            if (world.getEntity(a.msg.caster()) instanceof LivingEntity caster && a.skill()) {
+            if (world.getEntity(a.msg.caster()) instanceof LivingEntity caster && a.still()) {
                 caster.yBodyRot = caster.yHeadRot = a.yaw();
                 caster.yBodyRotO = caster.yHeadRotO = a.yaw();
                 if (a.own) {
@@ -217,13 +257,13 @@ public final class Casts {
         boolean film = cinema() != null;
         for (Active a : List.copyOf(ACTIVE)) {
             Entity caster = mc.level.getEntity(a.msg.caster());
-            Vec3 at = caster != null && a.skill() ? caster.getPosition(partial) : a.msg.origin();
+            Vec3 at = caster != null && (a.still() || a.msg.scene() >= Net.PHASE) ? caster.getPosition(partial) : a.msg.origin();
             double tall = caster == null ? 1.8 : caster.getBbHeight();
-            if (a.skill()) at = at.add(0, Poses.lift(a, time(a, partial)), 0);
-            new Scenes(FX, a, time(a, partial), at, tall, a.own).draw(a.msg.scene());
-            if (a.own && film) {
+            if (a.still()) at = at.add(0, Poses.lift(a, time(a, partial)), 0);
+            Stage.play(FX, a, time(a, partial), at, tall, a.own);
+            if (a.own && film && a.film()) {
                 float t = time(a, partial);
-                FX.bars = (float) (.105 * Scenes.s(0, 10, t) * (1 - Scenes.s(a.length - 10, a.length - 1, t)));
+                FX.bars = (float) (.105 * Stage.s(0, 10, t) * (1 - Stage.s(a.length - 10, a.length - 1, t)));
                 FX.vignette = Math.max(FX.vignette, .22F);
             }
         }
@@ -235,9 +275,19 @@ public final class Casts {
             if (t < due) {
                 FX.zone(at, rad, r.colorA, t / due, .9);
             } else {
-                double k = (t - due) / 18, f = 1 - Scenes.s(.35, 1, k);
+                double k = (t - due) / 18, f = 1 - Stage.s(.35, 1, k);
                 erupt(r, at, rad, k, f, s.hashCode());
             }
+        }
+        for (AbstractClientPlayer p : mc.level.players()) {
+            int[] form = form(p);
+            if (form == null || p.isInvisible() || p.isSpectator()) continue;
+            Active a = of(p);
+            float t = a == null ? 0 : time(a, partial);
+            double show = 1;
+            if (a != null && a.msg.scene() == Net.TRANSFORM) show = Stage.s(100, 118, t); // de scène tekent haar eigen vleugels
+            if (a != null && a.msg.scene() == 7 && t > 22 && t < 126) show = 0;
+            if (show > 0) Aura.draw(FX, p, partial, form[0] - partial, show, a == null ? 0 : Poses.lift(a, t), p == mc.player && !film && mc.options.getCameraType().isFirstPerson());
         }
         for (Entity e : mc.level.entitiesForRendering()) {
             if (e instanceof RingProjectile p) {
@@ -256,13 +306,25 @@ public final class Casts {
                 FX.draw(Fx.TUBE, Fx.ENERGY, r.colorA, r.colorB, at).p(1, 5, .05, 0).scale(.2, 30, .2).alpha(.35);
                 FX.sparks(Fx.RISE, r.colorA, r.colorB, at, 90, .035).p(.9, 3, .012, 0).seed(e.getId());
                 FX.light(at.add(0, 1, 0), 7, r.colorA, 1);
+            } else if (e instanceof ItemEntity i && i.getItem().getItem() instanceof HeartItem) {
+                Vec3 at = i.getPosition(partial).add(0, 1.1, 0);
+                float t = e.tickCount + partial;
+                for (int k = 0; k < 10; k++) {
+                    RingType r = RingType.ALL[k];
+                    FX.ring(r.colorA, r.colorB, at, .55 + k * .05, .03, 2).ry(k * .63 + t * .04).rx(t * .05 + k * .7);
+                }
+                RingType r = RingType.FIRST;
+                FX.glow(r.colorA, r.colorB, at, 1.6 + .2 * Math.sin(t * .15), 2);
+                FX.draw(Fx.TUBE, Fx.ENERGY, r.colorA, r.colorB, at.add(0, -1.1, 0)).p(1, 5, .05, 0).scale(.35, 40, .35).alpha(.45);
+                FX.sparks(Fx.RISE, r.colorA, r.colorB, at, 200, .035).p(1.4, 3, .012, 0);
+                FX.light(at, 10, r.colorA, 1.4);
             }
         }
     }
 
     /** Uitbarsting van een gevarenzone, per element anders. */
     private static void erupt(RingType r, Vec3 at, double rad, double k, double f, int seed) {
-        double g = Scenes.out(k * 3);
+        double g = Stage.out(k * 3);
         int A = r.colorA, B = r.colorB;
         FX.wave(at, rad * 1.5 * g, .5, A, 1.6 * f);
         switch (r) {
@@ -301,7 +363,7 @@ public final class Casts {
     @SubscribeEvent(priority = EventPriority.LOWEST)
     public static void move(MovementInputUpdateEvent e) {
         Active a = own();
-        if (a == null || !a.skill()) return;
+        if (a == null || !a.still()) return;
         var in = e.getInput();
         in.forwardImpulse = in.leftImpulse = 0;
         in.up = in.down = in.left = in.right = in.jumping = in.shiftKeyDown = false;
@@ -314,7 +376,10 @@ public final class Casts {
 
     @SubscribeEvent
     public static void hud(RenderGuiEvent.Pre e) {
-        if (cinema() != null) e.setCanceled(true);
+        Active a = cinema();
+        if (a == null) return;
+        Hud.subtitle(e.getGuiGraphics(), a, time(a, e.getPartialTick()), e.getWindow().getGuiScaledWidth(), e.getWindow().getGuiScaledHeight());
+        e.setCanceled(true);
     }
 
     @SubscribeEvent

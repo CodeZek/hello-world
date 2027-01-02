@@ -33,5 +33,15 @@
   "sounds": [
    "tenrings_ascension:slash"
   ]
+ },
+ "fusion": {
+  "sounds": [
+   "tenrings_ascension:fusion"
+  ]
+ },
+ "ascend": {
+  "sounds": [
+   "tenrings_ascension:ascend"
+  ]
  }
 }

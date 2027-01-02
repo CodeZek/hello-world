@@ -93,7 +93,23 @@ void shade(){
  if(Mode==17){ // drakenhuid: schubben met vuur ertussen
   if(dot(n,V)<0.)n=-n;vec2 q=vec2(uv.x*16.,uv.y*9.);q.x+=step(1.,mod(q.y,2.))*.5;vec2 f=fract(q)-vec2(.5,.15);float d=length(f*vec2(1.,.85));
   float gap=smoothstep(.40,.60,d);float l=.5+.5*dot(n,normalize(vec3(.4,.8,.3)));float pulse=.65+.35*sin(T*.22+Seed*.9);
-  vec3 sc=mix(vec3(.10,.02,.015),vec3(.50,.09,.03),l*l)*(1.25-d)+vec3(1.,.55,.25)*pow(max(0.,dot(reflect(-V,n),normalize(vec3(.4,.8,.3)))),12.)*.5;
+  vec3 lo=mix(vec3(.10,.02,.015),A*A*.10+.008,P.x),hi=mix(vec3(.50,.09,.03),A*.62+B*.05,P.x);
+  vec3 sc=mix(lo,hi,l*l)*(1.25-d)+mix(vec3(1.,.55,.25),B,P.x)*pow(max(0.,dot(reflect(-V,n),normalize(vec3(.4,.8,.3)))),12.)*.5;
   C=mix(sc,mix(A,B,.45)*1.5,gap*pulse)+A*fr*.9;O=vec4(C*Alpha,Alpha);return;}
+ if(Mode==18){ // poollicht: gordijnen van verticale stralen
+  float a=uv.x*TAU;vec2 c=vec2(cos(a),sin(a));float w=fbm(vec3(c*2.2,T*.006+Seed));float ray=fbm(vec3(c*15.+w*3.,T*.016+Seed));
+  float fold=pow(ridge(vec3(c*1.7+w*.5,T*.004+Seed*2.)),3.);float y=uv.y;float e=smoothstep(0.,.05+.10*ray,y-.10*w)*pow(1.-y,1.7);
+  O=add(mix(A,B,smoothstep(.05,.75,y))*e*(.10+1.5*fold)*(.25+1.7*ray*ray));return;}
+ if(Mode==19){ // corona rond een verduisterde zon; rand van de maan op straal .3
+  vec2 q=uv*2.-1.;float r=length(q),a=atan(q.y,q.x);vec2 c=q/max(r,1e-3);float n1=fbm(vec3(c*2.6,r*1.3-T*.010)),n2=ridge(vec3(c*6.,r*1.6-T*.014+4.));
+  float d=max(0.,r-.285);float long_=.55+1.1*pow(abs(cos(a*1.5+.6)),3.);
+  float s=exp(-d*26.)*2.6+exp(-d*(9.-4.5*long_))*(.25+1.1*pow(n1,2.)+.9*pow(n2,6.))*long_;
+  O=add(mix(B,A,smoothstep(0.,.35,d))*s*Pr*smoothstep(1.,.55,r)*smoothstep(.25,.285,r));return;}
+ if(Mode==20){ // vuurtrechter: spiralende vlammen met donkere gaten; P.y = openheid
+  float w=uv.x*TAU;float s=fbm(vec3(cos(w+uv.y*8.-T*.20)*2.3,sin(w+uv.y*8.-T*.20)*2.3,uv.y*9.-T*.09+Seed));
+  float st=ridge(vec3(cos(w+uv.y*6.-T*.28)*2.6,sin(w+uv.y*6.-T*.28)*2.6,uv.y*11.-T*.05+Seed));
+  float k=s*.95+pow(st,3.)*.55-P.y-Pr*1.1;float e=smoothstep(0.,.03,uv.y)*smoothstep(1.,.80,uv.y+s*.1);float a=smoothstep(.34,.56,k)*e;
+  C=mix(vec3(.22,.012,.0),A*.85,smoothstep(.40,.66,k));C=mix(C,B*1.25,smoothstep(.74,1.02,k));
+  O=vec4(C*a*.9*Alpha,a*.62*Alpha);return;}
  O=add(A);}
 void main(){shade();if(any(isnan(O))||any(isinf(O)))O=vec4(0);O=vec4(min(O.rgb,vec3(6.)),clamp(O.a,0.,1.));}

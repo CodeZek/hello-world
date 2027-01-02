@@ -37,7 +37,7 @@ public final class Ascension {
     private static final DeferredRegister<SoundEvent> SOUNDS = DeferredRegister.create(ForgeRegistries.SOUND_EVENTS, ID);
     private static final DeferredRegister<CreativeModeTab> TABS = DeferredRegister.create(Registries.CREATIVE_MODE_TAB, ID);
 
-    public static final RegistryObject<Item> GONG = ITEMS.register("celestial_gong", GongItem::new);
+    public static final RegistryObject<Item> GONG = ITEMS.register("celestial_gong", GongItem::new), HEART = ITEMS.register("first_heart", HeartItem::new);
     public static final List<RegistryObject<Item>> RINGS = new ArrayList<>();
     public static final List<RegistryObject<Item>> EGGS = new ArrayList<>();
     public static final List<RegistryObject<EntityType<RingGuardian>>> GUARDIANS = new ArrayList<>();
@@ -45,21 +45,22 @@ public final class Ascension {
         EntityType.Builder.<RingProjectile>of(RingProjectile::new, MobCategory.MISC).sized(1.2F, 0.6F).clientTrackingRange(8).updateInterval(1).fireImmune().build("flying_ring"));
 
     public static final RegistryObject<SoundEvent> CHARGE = sound("charge"), IMPACT = sound("impact"), WHIRL = sound("whirl"),
-        BEAM = sound("beam"), CHIME = sound("chime"), STOP = sound("time_stop"), SLASH = sound("slash");
+        BEAM = sound("beam"), CHIME = sound("chime"), STOP = sound("time_stop"), SLASH = sound("slash"), FUSION = sound("fusion"), ASCEND = sound("ascend");
 
     static {
-        for (RingType ring : RingType.ALL) {
-            RINGS.add(ITEMS.register("ring_" + ring.id(), () -> new RingItem(ring)));
+        for (RingType ring : RingType.BOSSES) {
+            if (ring != RingType.FIRST) RINGS.add(ITEMS.register("ring_" + ring.id(), () -> new RingItem(ring)));
             RegistryObject<EntityType<RingGuardian>> type = ENTITIES.register("guardian_" + ring.id(), () ->
                 EntityType.Builder.<RingGuardian>of((t, l) -> new RingGuardian(t, l, ring), MobCategory.MONSTER)
                     .sized(0.8F * ring.scale, 2.1F * ring.scale).clientTrackingRange(10).fireImmune().build("guardian_" + ring.id()));
             GUARDIANS.add(type);
-            EGGS.add(ITEMS.register("guardian_" + ring.id() + "_spawn_egg", () -> new ForgeSpawnEggItem(type, 0x1B1B22, ring.colorA, new Item.Properties())));
+            if (ring != RingType.FIRST) EGGS.add(ITEMS.register("guardian_" + ring.id() + "_spawn_egg", () -> new ForgeSpawnEggItem(type, 0x1B1B22, ring.colorA, new Item.Properties())));
         }
         TABS.register("main", () -> CreativeModeTab.builder().title(Component.translatable("itemGroup." + ID))
             .icon(() -> GONG.get().getDefaultInstance()).displayItems((p, out) -> {
                 out.accept(GONG.get());
                 RINGS.forEach(r -> out.accept(r.get()));
+                out.accept(HEART.get());
                 EGGS.forEach(r -> out.accept(r.get()));
             }).build());
     }
@@ -86,11 +87,11 @@ public final class Ascension {
     }
 
     private static void attributes(EntityAttributeCreationEvent e) {
-        for (RingType ring : RingType.ALL) {
-            e.put(GUARDIANS.get(ring.ordinal()).get(), Monster.createMonsterAttributes()
+        for (RingType ring : RingType.BOSSES) {
+            e.put(GUARDIANS.get(ring.boss()).get(), Monster.createMonsterAttributes()
                 .add(Attributes.MAX_HEALTH, ring.health).add(Attributes.ATTACK_DAMAGE, ring.damage)
                 .add(Attributes.MOVEMENT_SPEED, ring == RingType.STONE ? 0.27 : 0.32).add(Attributes.FOLLOW_RANGE, 64)
-                .add(Attributes.KNOCKBACK_RESISTANCE, 1).add(Attributes.ARMOR, 4 + ring.ordinal()).build());
+                .add(Attributes.KNOCKBACK_RESISTANCE, 1).add(Attributes.ARMOR, 4 + ring.boss()).build());
         }
     }
 
@@ -100,6 +101,19 @@ public final class Ascension {
                 .executes(c -> set(c.getSource().getPlayerOrException(), IntegerArgumentType.getInteger(c, "aantal")))
                 .then(Commands.argument("speler", EntityArgument.player())
                     .executes(c -> set(EntityArgument.getPlayer(c, "speler"), IntegerArgumentType.getInteger(c, "aantal"))))))
+            .then(Commands.literal("levels").then(Commands.argument("level", IntegerArgumentType.integer(1, Levels.MAX)).executes(c -> {
+                int level = IntegerArgumentType.getInteger(c, "level");
+                Progress.setLevels(c.getSource().getPlayerOrException(), level);
+                c.getSource().sendSystemMessage(Component.translatable("ascension.command.levels", level));
+                return level;
+            })))
+            .then(Commands.literal("form").executes(c -> {
+                ServerPlayer p = c.getSource().getPlayerOrException();
+                Progress.set(p, 10);
+                Progress.unlockForm(p);
+                p.sendSystemMessage(Component.translatable("ascension.form.unlocked", Component.keybind("key.ascension.form")));
+                return 1;
+            }))
             .then(Commands.literal("cooldowns").executes(c -> {
                 Progress.resetCooldowns(c.getSource().getPlayerOrException());
                 return 1;

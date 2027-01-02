@@ -36,20 +36,20 @@ public final class GongItem extends Item {
     public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
         ItemStack stack = player.getItemInHand(hand);
         if (!(player instanceof ServerPlayer p)) return InteractionResultHolder.sidedSuccess(stack, true);
-        int next = Math.min(9, Progress.get(p));
+        int next = Progress.get(p); // met alle tien ringen: de Eerste Drager
         int pick = stack.hasTag() && stack.getTag().contains(PICK) ? Math.min(next, stack.getTag().getInt(PICK)) : next;
         if (p.isShiftKeyDown()) {
             pick = pick >= next ? 0 : pick + 1;
             if (pick == next) stack.removeTagKey(PICK);
             else stack.getOrCreateTag().putInt(PICK, pick);
-            p.displayClientMessage(Component.translatable("ascension.gong.picked", name(RingType.ALL[pick])), true);
+            p.displayClientMessage(Component.translatable("ascension.gong.picked", name(RingType.BOSSES[pick])), true);
             return InteractionResultHolder.consume(stack);
         }
         ServerLevel world = p.serverLevel();
         if (world.getDifficulty() == Difficulty.PEACEFUL) return refuse(p, stack, "ascension.gong.peaceful");
         if (!world.getEntitiesOfClass(RingGuardian.class, p.getBoundingBox().inflate(96)).isEmpty()) return refuse(p, stack, "ascension.gong.busy");
 
-        RingType ring = RingType.ALL[pick];
+        RingType ring = RingType.BOSSES[pick];
         double yaw = Math.toRadians(p.getYRot());
         Vec3 at = SkillCast.ground(world, p.position().add(-Math.sin(yaw) * 13, 2, Math.cos(yaw) * 13), p);
         RingGuardian boss = Ascension.GUARDIANS.get(pick).get().create(world);
@@ -60,7 +60,7 @@ public final class GongItem extends Item {
         boss.begin(RingGuardian.Action.INTRO);
         boss.setTarget(p);
         world.addFreshEntity(boss);
-        Net.near(world, at, new Net.Scene(-boss.getId(), Net.DESCEND, pick, boss.getId(), at, at));
+        Net.near(world, at, new Net.Scene(-boss.getId(), Net.DESCEND, ring.ordinal(), boss.getId(), 1, at, at));
         world.playSound(null, p.blockPosition(), SoundEvents.BELL_RESONATE, SoundSource.PLAYERS, 3, 0.5F);
         world.playSound(null, p.blockPosition(), SoundEvents.BELL_BLOCK, SoundSource.PLAYERS, 3, 0.4F);
         p.getCooldowns().addCooldown(this, 100);
@@ -73,6 +73,6 @@ public final class GongItem extends Item {
     }
 
     static Component name(RingType ring) {
-        return Ascension.GUARDIANS.get(ring.ordinal()).get().getDescription().copy().withStyle(s -> s.withColor(ring.colorA));
+        return Ascension.GUARDIANS.get(ring.boss()).get().getDescription().copy().withStyle(s -> s.withColor(ring.colorA));
     }
 }

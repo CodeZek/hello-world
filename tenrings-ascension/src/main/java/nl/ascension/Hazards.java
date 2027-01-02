@@ -13,7 +13,7 @@ import net.minecraft.world.phys.Vec3;
 final class Hazards {
     private static final List<Live> LIVE = new ArrayList<>();
 
-    private record Live(ServerLevel level, LivingEntity owner, RingType ring, Net.Zone zone, long due) {}
+    private record Live(ServerLevel level, LivingEntity owner, RingType ring, Net.Zone zone, long due, float damage) {}
 
     private Hazards() {}
 
@@ -32,7 +32,7 @@ final class Hazards {
             for (LivingEntity v : h.level.getEntitiesOfClass(LivingEntity.class, new AABB(at, at).inflate(r, 5, r), e -> SkillCast.harms(h.owner, e))) {
                 Vec3 d = v.position().subtract(at);
                 if (d.x * d.x + d.z * d.z > r * r) continue;
-                if (v.hurt(SkillCast.source(h.owner), h.ring.damage * 0.85F * Config.BOSS_DAMAGE.get().floatValue())) {
+                if (v.hurt(SkillCast.source(h.owner), h.damage * 0.85F * Config.BOSS_DAMAGE.get().floatValue())) {
                     SkillCast.afflict(h.ring, v, 0);
                     v.push(d.x * 0.12, 0.35, d.z * 0.12);
                     v.hurtMarked = true;
@@ -96,12 +96,13 @@ final class Hazards {
                 if (enraged) pattern(boss, prey, RingType.of(rnd.nextInt(9)), false);
                 return;
             }
+            default -> { }
         }
         List<Net.Zone> placed = new ArrayList<>();
         for (Net.Zone h : z) {
             Net.Zone g = new Net.Zone(SkillCast.ground(level, h.at().add(0, 1.5, 0), boss), h.radius(), h.delay());
             placed.add(g);
-            LIVE.add(new Live(level, boss, style, g, level.getGameTime() + h.delay()));
+            LIVE.add(new Live(level, boss, style, g, level.getGameTime() + h.delay(), boss.ring == RingType.FIRST ? 14 : style.damage));
         }
         Net.near(level, o, new Net.Zones(style.ordinal(), placed));
     }

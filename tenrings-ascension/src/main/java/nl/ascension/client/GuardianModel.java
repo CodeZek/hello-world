@@ -71,7 +71,7 @@ final class GuardianModel extends EntityModel<RingGuardian> {
             ModelPart up = b.get("parent").isJsonNull() ? root : bones.get(b.get("parent").getAsString());
             bones.put(name, up.getChild(name));
         }
-        this.floats = ring == RingType.VOID || ring == RingType.FROST || ring == RingType.ETERNITY;
+        this.floats = ring == RingType.VOID || ring == RingType.FROST || ring == RingType.ETERNITY || ring == RingType.FIRST;
     }
 
     // tijd, romp x/y, hoofd x, r-arm x/y/z, r-onderarm x, l-arm x/y/z, l-onderarm x, r-been x, r-scheen x, l-been x, l-scheen x, hoogte
@@ -102,6 +102,12 @@ final class GuardianModel extends EntityModel<RingGuardian> {
         { // STAGGER: op de knie, dan een brul
             {0, 4, 0, 0, -12, 0, 10, -22, -8, 0, -10, -18, 4, 6, -6, 8, 0}, {8, 44, 0, 30, -20, 0, 10, -30, 10, 0, -10, -40, -80, 88, 15, 60, -6}, {24, 46, 0, 32, -30, -20, 5, -50, -10, 20, -5, -60, -80, 88, 15, 60, -6},
             {30, -26, 0, -38, 20, 0, 75, -35, 20, 0, -75, -35, -5, 10, 5, 10, 3}, {42, -22, 0, -34, 20, 0, 70, -35, 20, 0, -70, -35, -5, 10, 5, 10, 2}, {50, 4, 0, 0, -12, 0, 10, -22, -8, 0, -10, -18, 4, 6, -6, 8, 0}},
+        { // BLINK: wegduiken, achter de prooi opduiken en doorhalen
+            {0, 4, 0, 0, -12, 0, 10, -22, -8, 0, -10, -18, 4, 6, -6, 8, 0}, {6, 34, 50, -15, 35, 0, 35, -70, -45, 30, -15, -70, -40, 55, 25, 45, -4}, {12, -12, 55, 0, -165, 25, 45, -60, 30, 0, -45, -35, 30, 20, -25, 15, 1},
+            {16, -16, 58, -5, -175, 25, 50, -65, 30, 0, -45, -35, 30, 20, -25, 15, 1}, {19, 34, -55, 5, -40, -65, 0, -5, 40, 0, -50, -30, -35, 25, 32, 20, -2}, {24, 30, -55, 5, -35, -65, 0, -8, 38, 0, -50, -30, -35, 25, 32, 20, -2}, {30, 4, 0, 0, -12, 0, 10, -22, -8, 0, -10, -18, 4, 6, -6, 8, 0}},
+        { // PHASE: gebroken op de knie, opgetild door de ringen, en weer los
+            {0, 30, 0, 20, 10, 0, 20, -30, 10, 0, -20, -30, -30, 40, 10, 30, -2}, {10, 46, 0, 36, -10, 0, 12, -20, -40, 20, 0, -70, -80, 88, 15, 60, -6}, {28, 46, 0, 36, -10, 0, 12, -20, -40, 20, 0, -70, -80, 88, 15, 60, -6},
+            {50, 20, 0, 30, -60, -40, 10, -80, -60, 40, -10, -80, 10, 30, -10, 40, 14}, {58, 30, 0, 38, -70, -48, 10, -90, -70, 48, -10, -90, -30, 60, -40, 70, 16}, {63, -30, 0, -42, 20, 0, 80, -10, 20, 0, -80, -10, 12, 20, -4, 24, 18}, {82, -26, 0, -36, 15, 0, 72, -14, 15, 0, -72, -14, 10, 18, -4, 22, 14}, {100, 4, 0, 0, -12, 0, 10, -22, -8, 0, -10, -18, 4, 6, -6, 8, 0}},
     };
     private static final double[][] DEATH = {{0, 4, 0, 0, -12, 0, 10, -22, -8, 0, -10, -18, 4, 6, -6, 8, 0}, {12, 30, 10, 25, 0, 0, 15, -20, -40, 20, 0, -60, -80, 88, 15, 60, -6}, {40, 34, 0, 38, 10, 0, 12, -10, 10, 0, -12, -10, -80, 88, 15, 60, -6},
         {56, -30, 0, -45, 25, 0, 70, -10, 25, 0, -70, -10, 10, 20, -4, 22, 12}, {90, -32, 0, -48, 28, 0, 75, -10, 28, 0, -75, -10, 12, 22, -4, 24, 20}};
@@ -109,7 +115,7 @@ final class GuardianModel extends EntityModel<RingGuardian> {
     private static double[] sample(double[][] keys, double t) {
         int i = 0;
         while (i < keys.length - 2 && t >= keys[i + 1][0]) i++;
-        double k = Scenes.s(keys[i][0], keys[i + 1][0], t);
+        double k = Stage.s(keys[i][0], keys[i + 1][0], t);
         double[] r = new double[REST.length];
         for (int j = 0; j < r.length; j++) r[j] = Mth.lerp(k, keys[i][j], keys[i + 1][j]);
         return r;

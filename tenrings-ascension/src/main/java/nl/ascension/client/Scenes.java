@@ -5,137 +5,16 @@ import java.util.List;
 import java.util.Random;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
-import nl.ascension.Net;
-import nl.ascension.RingType;
 
-/** De choreografie van alle skills. Tijd t is in ticks en loopt gelijk met SkillCast op de server. */
-final class Scenes {
-    private static final double TAU = Math.PI * 2;
-    private static final Vec3 UP = new Vec3(0, 1, 0);
-
-    final Fx fx;
-    final RingType ring;
-    final int A, B;
-    final float t;
-    /** C = uitvoerder (voeten), T = doelwit (grond), F = vooruit, R = rechts. */
-    final Vec3 C, T, F, R;
-    final double dist, tall;
-    final boolean own;
-    final long seed;
-
+/** De choreografie van de tien ringskills. Tijd t is in ticks en loopt gelijk met SkillCast op de server. */
+final class Scenes extends Stage {
     Scenes(Fx fx, Casts.Active c, float t, Vec3 caster, double tall, boolean own) {
-        this.fx = fx;
-        this.ring = RingType.ALL[c.msg.ring()];
-        this.A = ring.colorA;
-        this.B = ring.colorB;
-        this.t = t;
-        this.C = caster;
-        this.T = c.msg.target();
-        this.F = c.forward;
-        this.R = new Vec3(-F.z, 0, F.x);
-        this.dist = T.subtract(C).horizontalDistance();
-        this.tall = tall;
-        this.own = own;
-        this.seed = c.msg.id();
-    }
-
-    // ---- hulpfuncties -------------------------------------------------------------------------
-
-    static double s(double a, double b, double v) {
-        v = Mth.clamp((v - a) / (b - a), 0, 1);
-        return v * v * (3 - 2 * v);
-    }
-
-    static double lin(double a, double b, double v) {
-        return Mth.clamp((v - a) / (b - a), 0, 1);
-    }
-
-    static double out(double v) {
-        return 1 - Math.pow(1 - Mth.clamp(v, 0, 1), 3);
-    }
-
-    static double in(double v) {
-        return Math.pow(Mth.clamp(v, 0, 1), 3);
-    }
-
-    /** Op tussen a-b, af tussen c-d. */
-    private double env(double a, double b, double c, double d) {
-        return s(a, b, t) * (1 - s(c, d, t));
-    }
-
-    private static double mix(double a, double b, double k) {
-        return a + (b - a) * k;
-    }
-
-    private static Vec3 up(Vec3 v, double h) {
-        return v.add(0, h, 0);
-    }
-
-    private Vec3 polar(double a, double r) {
-        return F.scale(Math.cos(a) * r).add(R.scale(Math.sin(a) * r));
-    }
-
-    private Vec3 chest() {
-        return up(C, tall * .68);
-    }
-
-    private double away(Vec3 at) {
-        return own ? 1 : Mth.clamp(1.2 - at.distanceTo(fx.cam) / 70, 0, 1) * .55;
-    }
-
-    private void shake(double v, Vec3 at) {
-        fx.shake = Math.max(fx.shake, (float) (v * away(at)));
-    }
-
-    /** Inslag: flits, schokgolven, vonken, stof en licht op het landschap. */
-    private void boom(Vec3 at, double t0, double r, double power, boolean dust) {
-        double d = t - t0;
-        if (d < 0 || d > 44) return;
-        double k = d / 44;
-        fx.flash(B, Math.exp(-d * .55) * .75 * power * away(at));
-        shake(Math.exp(-d * .13) * 2.2 * power, at);
-        fx.light(up(at, 3), r * 3.2, A, 3.2 * power * Math.exp(-d * .1));
-        fx.wave(at, r * 2.6 * out(k * 1.4), 1.1 + k * 2, A, 2.6 * power * (1 - k));
-        fx.draw(Fx.DISC, Fx.SHOCK, A, B, up(at, .5)).pr(out(k * 1.5)).scale(r * 2.1).alpha(1.5 * power);
-        fx.draw(Fx.SPHERE, Fx.SHIELD, A, B, at).scale(r * 1.5 * out(k * 2.4)).alpha(.9 * power * (1 - s(0, .45, k)));
-        fx.sparks(Fx.BURST, A, B, up(at, .6), (int) (1700 * Math.min(1, power)), .11).p(r * 2, r * 1.1, 0, 0).pr(k).seed(seed + t0);
-        fx.sparks(Fx.SPREAD, A, B, at, 900, .08).p(r * 2.2, r * .25, 0, 0).pr(k).seed(t0);
-        fx.glow(A, B, up(at, 1.5), r * 2.2 * (1 - .4 * k), 1.4).alpha(1.8 * power * Math.exp(-d * .22));
-        if (fx.radial < .22 * power * Math.exp(-d * .3) * away(at)) {
-            fx.radial = (float) (.22 * power * Math.exp(-d * .3) * away(at));
-            fx.radialAt = up(at, 2);
-        }
-        fx.chroma = Math.max(fx.chroma, (float) (.02 * power * Math.exp(-d * .25) * away(at)));
-        if (dust) {
-            Random rnd = new Random(seed * 31 + (long) t0);
-            for (int i = 0; i < 16; i++) {
-                double a = rnd.nextDouble() * TAU, rr = r * (.5 + rnd.nextDouble()) * out(k * 1.8 + .15);
-                fx.smoke(0x3A342F, 0x9A8D7E, at.add(Math.cos(a) * rr, .8 + rnd.nextDouble() * 3 * k + k * 2, Math.sin(a) * rr), 2 + r * .33 * out(k + .2), i + t0).pr(s(.1, 1, k)).alpha(.75);
-            }
-        }
-    }
-
-    private void telegraph(double until) {
-        if (t < 6 || t > until) return;
-        fx.zone(T, ring.radius, A, lin(6, until, t), .8 * s(6, 16, t));
-    }
-
-    /** Ringen maken zich los van de armen en vormen een kring om de uitvoerder. */
-    private void muster(double end) {
-        if (t > end) return;
-        double fade = 1 - s(end - 6, end, t);
-        fx.ground(C, 3.6 * out(t / 18), Fx.SIGIL, A, 1.6 * fade);
-        fx.light(chest(), 8, A, .6 * fade * s(0, 12, t));
-        fx.sparks(Fx.INFLOW, A, B, chest(), 420, .035).p(4.5, 0, .018, 1).alpha(fade * s(2, 12, t));
-        fx.sparks(Fx.RISE, A, B, C, 260, .035).p(2.6, 4, .012, 0).alpha(fade * s(0, 10, t));
-    }
-
-    private Fx.Draw ring(Vec3 at, double radius, double glow) {
-        return fx.ring(A, B, at, radius, Math.max(.035, radius * .085), glow);
+        super(fx, c, t, caster, tall, own);
     }
 
     // ---- verdeling ----------------------------------------------------------------------------
 
+    @Override
     void draw(int scene) {
         switch (scene) {
             case 0 -> storm();
@@ -148,9 +27,6 @@ final class Scenes {
             case 7 -> shadow();
             case 8 -> theVoid();
             case 9 -> eternity();
-            case Net.ABSORB -> absorb();
-            case Net.DESCEND -> descend();
-            case Net.DEFEAT -> defeat();
             default -> { }
         }
     }
@@ -246,25 +122,9 @@ final class Scenes {
         fx.draw(Fx.TUBE, Fx.FIRE, A, B, C).p(.6, .18, 0, 0).scale(1.9, 5 * s(12, 34, t), 1.9).pr(.1).alpha(env(12, 30, 46, 66) * .8);
         // de draak
         if (t > 28 && t < 104) {
-            int n = 46;
             double grow = s(28, 46, t);
-            for (int i = n - 1; i >= 1; i--) {
-                double q = t - i * .62;
-                if (q < 28) continue;
-                Vec3 p = dragon(q), d = dragon(q + .5).subtract(p);
-                if (q > 89) continue;
-                double w = (1.25 * Math.sin(Math.min(1, (n - i) / (n * .75)) * Math.PI / 2)) * grow + .1;
-                fx.draw(Fx.SPHERE, Fx.SCALES, A, B, p).seed(i).along(d).scale(w, w * 1.7, w);
-                if (i % 3 == 0) fx.glow(A, B, p, w * 2.6, 0).alpha(.22);
-                if (i % 2 == 0) {
-                    Vec3 dir = d.normalize(), fin = dir.cross(dir.cross(UP)).scale(-1).normalize();
-                    fx.draw(Fx.SHARD, Fx.ROCK, A, B, p.add(fin.scale(w * .55))).p(0, 2.2, 0, 0).along(fin.subtract(dir.scale(.9))).scale(w * 1.1, w * 1.9, w * 1.1);
-                }
-            }
-            Vec3 h = dragon(t), d = dragon(t + .6).subtract(dragon(t - .2)).normalize();
-            if (t < 89) head(h, d, grow);
-            fx.light(h, 24, A, 2.6 * grow);
-            fx.sparks(Fx.RISE, A, B, up(h, -2), 400, .09).p(2.4, 5, .04, 0);
+            serpent(this::dragon, 28, 89, 46, 1.25, grow, A, B, 0);
+            fx.sparks(Fx.RISE, A, B, up(dragon(Math.min(t, 89)), -2), 400, .09).p(2.4, 5, .04, 0);
         }
         boom(T, 88, 10, 1, true);
         boom(T, 104, 11, .75, false);
@@ -280,29 +140,6 @@ final class Scenes {
             fx.sparks(Fx.RISE, A, B, T, 900, .07).p(13, 15, .012, 0).alpha(p);
             fx.ground(T, 15, Fx.CRACKS, 0xFF5A14, 2 * p);
             fx.light(up(T, 6), 34, A, 2.2 * p * (.85 + .15 * Math.sin(t * 1.3)));
-        }
-    }
-
-    private void head(Vec3 h, Vec3 d, double g) {
-        Vec3 side = d.cross(UP).normalize(), top = side.cross(d).normalize();
-        fx.draw(Fx.SPHERE, Fx.SCALES, A, B, h).along(d).scale(1.35 * g, 2.1 * g, 1.2 * g);
-        fx.glow(A, B, h.add(d.scale(2.4 * g)), 2.6 * g, 1).alpha(.8);
-        double jaw = .25 + .2 * Math.sin(t * .35);
-        fx.draw(Fx.SHARD, Fx.ROCK, A, B, h.add(top.scale(.45 * g))).p(0, 3, 0, 0).along(d.add(top.scale(.05))).scale(3.6 * g, 4.2 * g, 3 * g);
-        fx.draw(Fx.SHARD, Fx.ROCK, A, B, h.subtract(top.scale(.45 * g))).p(0, 3, 0, 0).along(d.subtract(top.scale(jaw))).scale(2.9 * g, 3.4 * g, 2.3 * g);
-        for (int s = -1; s <= 1; s += 2) {
-            Vec3 o = h.add(side.scale(s * .6 * g)).add(top.scale(.8 * g));
-            fx.draw(Fx.SHARD, Fx.ROCK, A, B, o).p(0, 2, 0, 0).along(d.scale(-1).add(top.scale(.7)).add(side.scale(s * .4))).scale(2.2 * g, 4.4 * g, 2.2 * g);
-            fx.glow(0xFFF0A0, 0xFFFFFF, h.add(d.scale(1.5 * g)).add(side.scale(s * .62 * g)).add(top.scale(.75 * g)), .55 * g, 1).alpha(2);
-            List<Vec3> w = new ArrayList<>();
-            for (int i = 0; i < 12; i++) w.add(h.add(d.scale(2.6 * g - i * .75)).add(side.scale(s * (.5 + i * .22))).add(top.scale(Math.sin(t * .4 - i * .6) * .4 + .2)));
-            fx.ribbon(A, B, w, .14, .02);
-        }
-        for (int i = 0; i < 14; i++) {
-            double a = i * TAU / 14;
-            Vec3 o = side.scale(Math.cos(a)).add(top.scale(Math.sin(a) * .9 + .2)), q = h.subtract(d.scale(1.1 * g)).add(o.scale(1.1 * g));
-            List<Vec3> w = List.of(q, q.subtract(d.scale(1.6 * g)).add(o.scale(.9 * g)), q.subtract(d.scale((3.4 + .7 * Math.sin(t * .5 + i * 2)) * g)).add(o.scale((1 + .3 * Math.sin(t * .4 + i)) * g)));
-            fx.ribbon(A, B, w, .55 * g, .03).alpha(.7);
         }
     }
 
@@ -434,25 +271,6 @@ final class Scenes {
 
     // ---- 5. Vuist van de Berg -----------------------------------------------------------------
 
-    /** Delen van de vuist: x dwars, y omhoog, z vooruit en de halve afmetingen. De knokkels wijzen omlaag. */
-    private static final double[][] FIST = fist();
-
-    private static double[][] fist() {
-        List<double[]> p = new ArrayList<>();
-        for (int f = 0; f < 4; f++) {
-            double x = (f - 1.5) * 2.4, up = f == 0 || f == 3 ? .45 : 0;
-            p.add(new double[] {x, 1.0 + up, .2, 1.16, 1.3, 2.5});
-            p.add(new double[] {x, 2.7 + up, 2.9, 1.12, 1.75, 1.15});
-            p.add(new double[] {x, 4.5 + up, 2.0, 1.05, 1.0, 1.4});
-        }
-        p.add(new double[] {0, 4.4, -1.5, 5.0, 3.3, 2.0}); // handrug
-        p.add(new double[] {0, 3.8, .5, 4.5, 2.5, 1.8});
-        p.add(new double[] {-5.2, 4.3, 1.4, 1.25, 1.4, 2.4}); // duim, voor de vingers langs
-        p.add(new double[] {-3.3, 3.6, 4.3, 2.4, 1.1, 1.1});
-        for (int y = 0; y < 6; y++) p.add(new double[] {0, 7.6 + y * 1.9, -.9, 2.9 + y * .18, 1.5, 2.5 + y * .16}); // pols
-        return p.toArray(new double[0][]);
-    }
-
     private void stone() {
         muster(40);
         telegraph(84);
@@ -515,10 +333,6 @@ final class Scenes {
         }
     }
 
-    private static double z(int i) {
-        return Mth.frac(Math.sin(i * 12.9898) * 43758.5453);
-    }
-
     // ---- 6. Drakentornado ---------------------------------------------------------------------
 
     private void wind() {
@@ -559,17 +373,6 @@ final class Scenes {
             double d = lin(112, 138, t);
             for (int i = 0; i < 5; i++) fx.draw(Fx.DISC, Fx.SHOCK, A, B, up(T, 2 + i * 4.5)).pr(out(d * 1.3)).scale(17 - i * 1.5).alpha(1.1);
             fx.sparks(Fx.BURST, A, B, up(T, 9), 2600, .1).p(24, 3, 0, 0).pr(d).seed(4);
-        }
-    }
-
-    /** Waaier van sikkelvormige sneden rond een punt. */
-    private void slashes(Vec3 at, double t0, int n, double size, int a, int b) {
-        double d = t - t0;
-        if (d < -1 || d > 13) return;
-        Random r = new Random((long) (t0 * 97) + seed);
-        for (int i = 0; i < n; i++) {
-            double q = lin(i * .35, 7 + i * .5, d + 1);
-            fx.draw(Fx.ARC, Fx.CUT, a, b, at).pr(q * 1.35).ry(r.nextDouble() * TAU).rx((r.nextDouble() - .5) * 2.4).rz((r.nextDouble() - .5) * 2).scale(size * (.7 + .5 * r.nextDouble()) * (1 + .15 * q)).alpha(1.7 * (1 - s(.55, 1, q)));
         }
     }
 
@@ -793,71 +596,5 @@ final class Scenes {
             fx.sparks(Fx.BURST, A, B, up(T, 3), 3000, .16).p(32, 5, 0, 0).pr(d).seed(1);
             fx.sparks(Fx.STREAM, A, B, T, 2400, .1).p(8, 46, .05, 8).alpha(f);
         }
-    }
-
-    // ---- ring opnemen, bewaker verschijnt, bewaker verslagen ----------------------------------
-
-    private void absorb() {
-        double f = 1 - s(58, 70, t), pop = t - 44;
-        fx.ground(C, 3.4 * out(t / 16), Fx.SIGIL, A, 1.8 * f);
-        fx.dark = (float) (.5 * env(4, 18, 50, 68));
-        Vec3 at = up(C, tall * .75).add(F.scale(1.1));
-        if (t < 46) {
-            double k = in(lin(34, 45, t));
-            Vec3 p = at.add(0, .55 * Math.sin(Math.min(1, t / 30) * Math.PI / 2), 0).lerp(chest(), k);
-            ring(p, .55 * (1 - .6 * k), 2.6).ry(t * .22 + in(t / 44) * 9).rx(Math.PI / 2 - .25);
-            fx.glow(A, B, p, 1.5 + .7 * Math.sin(t * .3), 2).alpha(.8 * s(4, 20, t));
-            fx.sparks(Fx.INFLOW, A, B, p, 1100, .03).p(4, 0, .03, 1).alpha(s(6, 20, t));
-            fx.light(p, 12, A, 2 * s(0, 16, t));
-        }
-        if (pop >= 0) {
-            fx.flash(B, .55 * Math.exp(-pop * .4) * away(C));
-            fx.wave(C, 12 * out(pop / 24), .8, A, 2 * f);
-            fx.draw(Fx.DISC, Fx.SHOCK, A, B, up(C, .2)).pr(out(pop / 24)).scale(7).alpha(1.3);
-            fx.sparks(Fx.BURST, A, B, chest(), 1600, .045).p(7, 2, 0, 0).pr(pop / 26);
-            fx.draw(Fx.TUBE, Fx.ENERGY, A, B, C).p(1, 4, .16, 0).scale(.9 * f, 15 * out(pop / 8), .9 * f).alpha(f);
-            fx.light(chest(), 18, A, 2.5 * f);
-            shake(.9 * Math.exp(-pop * .2), C);
-        }
-    }
-
-    private void descend() {
-        Vec3 sky = up(T, 27);
-        double open = env(0, 18, 46, 62);
-        fx.dark = (float) (.5 * env(2, 24, 46, 64) * (own ? 1 : .9));
-        fx.draw(Fx.DISC, Fx.RUNE, A, B, sky).pr(s(0, 22, t)).ry(t * .02).scale(9 * open).alpha(1.6 * open);
-        fx.draw(Fx.DISC, Fx.RUNE, A, B, up(sky, 1.5)).pr(s(4, 26, t)).ry(-t * .03).scale(13 * open).alpha(.7 * open).seed(4);
-        fx.ring(A, B, sky, 9.4 * open, .45, 2.5).ry(t * .05).alpha(open);
-        fx.draw(Fx.TUBE, Fx.ENERGY, A, B, T).p(1.5, 6, -.14, 0).scale(1.3 * open, 27, 1.3 * open).alpha(.75 * env(12, 24, 44, 56));
-        fx.sparks(Fx.RAIN, A, B, T, 1200, .06).p(6, 26, .03, 0).alpha(env(10, 24, 42, 54));
-        fx.light(up(T, 5), 26, A, 1.5 * open);
-        fx.zone(T, 5 * ring.scale, A, lin(0, 44, t), t < 44 ? .9 : 0);
-        double drop = in(lin(30, 44, t));
-        if (t > 30 && t < 45) {
-            Vec3 p = up(T, 27 * (1 - drop));
-            fx.ribbon(A, B, List.of(p, up(p, 5), up(p, 12)), 1.5, .05).alpha(1.4);
-            fx.glow(A, B, up(p, 1.5), 5, 1.5);
-        }
-        boom(T, 44, 8, .8, true);
-        fx.ground(T, 11 * out(lin(44, 50, t)), Fx.CRACKS, A, 1.8 * env(44, 45, 60, 86));
-    }
-
-    private void defeat() {
-        double f = 1 - s(74, 92, t), rise = s(8, 58, t);
-        Vec3 heart = up(C, tall * .55);
-        fx.ground(C, 6 * out(t / 24), Fx.SIGIL, A, 1.6 * f);
-        Random r = new Random(13);
-        for (int i = 0; i < 16; i++) { // licht breekt door het pantser
-            double k = s(6 + i * 2.6, 12 + i * 2.6, t) * (1 - s(60, 66, t));
-            Vec3 d = new Vec3(r.nextDouble() - .5, r.nextDouble() * .9 - .25, r.nextDouble() - .5).normalize();
-            fx.ribbon(A, B, List.of(heart, heart.add(d.scale(2 * k)), heart.add(d.scale((5 + 4 * r.nextDouble()) * k))), .10, .45).alpha(.75 * k);
-        }
-        fx.glow(A, B, heart, 2 + 5 * rise, 2).alpha(env(4, 30, 58, 66));
-        fx.sparks(Fx.INFLOW, A, B, heart, 1200, .05).p(8, 0, .03, 1).alpha(env(10, 30, 54, 62));
-        fx.sparks(Fx.RISE, A, B, C, 900, .06).p(3, 12, .016, 0).alpha(f * s(6, 30, t));
-        fx.light(heart, 20, A, 2.2 * rise * f);
-        shake(.5 * env(20, 56, 58, 62), C);
-        boom(heart, 60, 9, .8, false);
-        if (t > 60) fx.draw(Fx.TUBE, Fx.ENERGY, A, B, C).p(1, 5, .2, 0).scale(1.5 * f, 46 * out(lin(60, 68, t)), 1.5 * f).alpha(1.4 * f);
     }
 }

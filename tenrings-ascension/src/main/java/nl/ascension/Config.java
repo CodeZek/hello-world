@@ -15,6 +15,10 @@ public final class Config {
     public static final ForgeConfigSpec.DoubleValue BOSS_DAMAGE = S.comment("Vermenigvuldiger voor de schade van bewakers.").defineInRange("bossDamage", 1.0, 0, 20);
     public static final ForgeConfigSpec.DoubleValue BOSS_HIT_CAP = S
         .comment("Een bewaker verliest per klap hooguit dit deel van zijn levens (1 = geen limiet).").defineInRange("bossMaxHit", 0.10, 0.01, 1);
+    public static final ForgeConfigSpec.IntValue COMBO_WINDOW = S
+        .comment("Seconden na een skill waarin de partner-ring een combo geeft.").defineInRange("comboWindow", 10, 1, 60);
+    public static final ForgeConfigSpec.IntValue FORM_TIME = S.comment("Hoeveel seconden de Ascended-vorm duurt.").defineInRange("ascendedSeconds", 60, 5, 3600);
+    public static final ForgeConfigSpec.IntValue FORM_COOLDOWN = S.comment("Wachttijd in seconden na de Ascended-vorm.").defineInRange("ascendedCooldown", 180, 0, 3600);
     public static final ForgeConfigSpec SERVER = S.build();
 
     private static final ForgeConfigSpec.Builder C = new ForgeConfigSpec.Builder();

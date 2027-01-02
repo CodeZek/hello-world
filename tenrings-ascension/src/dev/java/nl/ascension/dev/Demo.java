@@ -110,25 +110,25 @@ public final class Demo {
             case 0 -> { mc.player.getInventory().selected = 0; mc.gameMode.useItem(mc.player, net.minecraft.world.InteractionHand.MAIN_HAND); step = 1; wait = 10; }
             case 1 -> {
                 if (g == null) { log("geen baas verschenen"); step = -1; return; }
-                if (g.ring.ordinal() != boss) { log("FOUT: " + g.ring + " in plaats van " + boss); step = -1; return; }
+                if (g.ring.boss() != boss) { log("FOUT: " + g.ring + " in plaats van " + boss); step = -1; return; }
                 if (g.action() != nl.ascension.RingGuardian.Action.INTRO) { step = 2; log(g.ring + " hp " + g.getMaxHealth()); }
                 wait = 5;
             }
             case 2 -> {
                 if (g == null) { step = 3; return; }
-                String act = srv.submit(() -> { g.hurt(l.damageSources().playerAttack(p), 99999); return g.action() + (g.enraged() ? "!" : ""); }).join();
+                String act = srv.submit(() -> { g.hurt(l.damageSources().playerAttack(p), 99999); return (g.first() ? g.phase() + ":" + g.element().id() + ":" : "") + g.action() + (g.enraged() ? "!" : ""); }).join();
                 if (!ACTS.contains(act)) ACTS.add(act);
                 wait = g.deathTime > 0 ? 5 : 11;
             }
             case 3 -> {
                 log("verslagen; gezien: " + ACTS + " hp speler " + p.getHealth());
                 ACTS.clear();
-                srv.submit(() -> { for (Entity e : l.getAllEntities()) if (e instanceof net.minecraft.world.entity.item.ItemEntity i && i.getItem().getItem() instanceof nl.ascension.RingItem) p.teleportTo(i.getX(), i.getY(), i.getZ()); }).join();
+                srv.submit(() -> { for (Entity e : l.getAllEntities()) if (e instanceof net.minecraft.world.entity.item.ItemEntity i && loot(i.getItem())) p.teleportTo(i.getX(), i.getY(), i.getZ()); }).join();
                 step = 4; wait = 45;
             }
             case 4 -> {
                 int slot = -1;
-                for (int i = 0; i < 9; i++) if (mc.player.getInventory().getItem(i).getItem() instanceof nl.ascension.RingItem r && r.ring.ordinal() == boss) slot = i;
+                for (int i = 0; i < 9; i++) if (mc.player.getInventory().getItem(i).getItem() instanceof nl.ascension.RingItem r && r.ring.ordinal() == boss || boss == 10 && mc.player.getInventory().getItem(i).is(Ascension.HEART.get())) slot = i;
                 if (slot < 0) { log("FOUT: ring niet in hotbar"); step = -1; return; }
                 mc.player.getInventory().selected = slot;
                 mc.gameMode.useItem(mc.player, net.minecraft.world.InteractionHand.MAIN_HAND);
@@ -137,6 +137,10 @@ public final class Demo {
             case 5 -> { log("ringen nu " + nl.ascension.Progress.get(p) + " tenrings-item: " + p.getInventory().hasAnyMatching(s -> s.getDescriptionId().equals("item.tenrings.ten_rings"))); step = -1; guard = 0; }
             default -> { }
         }
+    }
+
+    private static boolean loot(net.minecraft.world.item.ItemStack s) {
+        return s.getItem() instanceof nl.ascension.RingItem || s.is(Ascension.HEART.get());
     }
 
     private static final java.util.List<String> ACTS = new java.util.ArrayList<>();
@@ -159,9 +163,9 @@ public final class Demo {
                     Vec3 f = Vec3.directionFromRotation(0, 0);
                     double d = a.length > 4 ? Double.parseDouble(a[4]) : 20;
                     int s = Integer.parseInt(a[1]);
-                    Vec3 t = s < 10 ? ground(mc, o.add(f.scale(d))) : o;
+                    Vec3 t = s < 40 ? ground(mc, o.add(f.scale(d))) : o;
                     Casts.frozen = Float.parseFloat(a[2]);
-                    Casts.receive(new Net.Scene(99, s, s < 10 ? s : Integer.parseInt(a.length > 5 ? a[5] : "0"), mc.player.getId(), o, t));
+                    Casts.receive(new Net.Scene(99, s, s < 40 ? s : Integer.parseInt(a.length > 5 ? a[5] : "0"), mc.player.getId(), Integer.parseInt(a.length > 6 ? a[6] : "1"), o, t));
                     shot(a[3], 3);
                 }
                 case "stop" -> { Casts.receive(new Net.Stop(99)); Casts.frozen = -1; }
@@ -191,10 +195,10 @@ public final class Demo {
                 case "info" -> {
                     var srv = mc.getSingleplayerServer();
                     log(srv.submit(() -> {
-                        StringBuilder b = new StringBuilder("info ringen=" + nl.ascension.Progress.get(server(mc)) + " hp=" + server(mc).getHealth() + " pos=" + server(mc).position());
+                        StringBuilder b = new StringBuilder("info ringen=" + nl.ascension.Progress.get(server(mc)) + " xp=" + java.util.Arrays.toString(nl.ascension.Progress.xp(server(mc))) + " vorm=" + nl.ascension.Progress.ascended(server(mc)) + " vliegen=" + server(mc).getAbilities().mayfly + "/" + server(mc).getAbilities().flying + " gekozen="+ server(mc).getEffect(net.minecraft.world.effect.MobEffects.DAMAGE_RESISTANCE) + " hp=" + server(mc).getHealth() + " pos=" + server(mc).position());
                         for (Entity e : ((ServerLevel) server(mc).level()).getAllEntities())
                             if (e instanceof nl.ascension.RingGuardian g) b.append(" | ").append(g.ring).append(" hp=").append(g.getHealth()).append('/').append(g.getMaxHealth()).append(' ').append(g.action()).append(" rage=").append(g.enraged()).append(" pos=").append(g.position());
-                            else if (e instanceof net.minecraft.world.entity.item.ItemEntity q && q.getItem().getItem() instanceof nl.ascension.RingItem) b.append(" | ").append(e.getType().toShortString()).append(e instanceof net.minecraft.world.entity.LivingEntity l ? " hp=" + l.getHealth() : e instanceof net.minecraft.world.entity.item.ItemEntity i ? " " + i.getItem() : "");
+                            else if (e instanceof net.minecraft.world.entity.item.ItemEntity q && loot(q.getItem())) b.append(" | ").append(e.getType().toShortString()).append(e instanceof net.minecraft.world.entity.LivingEntity l ? " hp=" + l.getHealth() : e instanceof net.minecraft.world.entity.item.ItemEntity i ? " " + i.getItem() : "");
                         return b.append(" | tick ").append(srv.getAverageTickTime()).append(" ms").toString();
                     }).join());
                 }
@@ -207,6 +211,14 @@ public final class Demo {
                     step = 0; boss = Integer.parseInt(a[1]); wait = 1;
                     log("boss " + boss + " begint");
                 }
+                case "select" -> {
+                    var f = Class.forName("nl.ascension.client.Hud").getDeclaredField("selected");
+                    f.setAccessible(true);
+                    f.setInt(null, Integer.parseInt(a[1]));
+                }
+                case "look" -> { mc.player.setYRot(Float.parseFloat(a[1])); mc.player.setXRot(Float.parseFloat(a[2])); }
+                case "camera" -> mc.options.setCameraType(net.minecraft.client.CameraType.values()[Integer.parseInt(a[1])]);
+                case "fly" -> { mc.player.getAbilities().flying = true; mc.player.onUpdateAbilities(); mc.player.setDeltaMovement(0, Double.parseDouble(a[1]), 0); }
                 case "echo" -> log(line);
                 case "quit" -> mc.stop();
                 default -> log("onbekend " + line);

@@ -33,20 +33,27 @@ public final class RingItem extends Item {
         lines.add(Component.translatable("ascension.ring.number", ring.ordinal() + 1).withStyle(ChatFormatting.DARK_GRAY));
         lines.add(Component.translatable("ascension.ring.unlocks", Component.translatable("ascension.skill." + ring.id()).withStyle(ChatFormatting.WHITE)).withStyle(ChatFormatting.GRAY));
         lines.add(Component.translatable("ascension.ring.use").withStyle(ChatFormatting.GOLD));
+        lines.add(Component.translatable("ascension.ring.again").withStyle(ChatFormatting.DARK_GRAY));
     }
-
 
     @Override
     public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
         ItemStack stack = player.getItemInHand(hand);
         if (!(player instanceof ServerPlayer p)) return InteractionResultHolder.sidedSuccess(stack, true);
         int have = Progress.get(p);
-        if (have != ring.ordinal()) {
-            p.displayClientMessage(Component.translatable(have > ring.ordinal() ? "ascension.ring.known" : "ascension.ring.early", have + 1), true);
+        boolean again = have > ring.ordinal(); // een ring van een revanche maakt je eigen ring sterker
+        if (have < ring.ordinal() || again && Progress.level(p, ring) == Levels.MAX) {
+            p.displayClientMessage(Component.translatable(again ? "ascension.ring.full" : "ascension.ring.early", have + 1), true);
             return InteractionResultHolder.fail(stack);
         }
+        Net.near(p.serverLevel(), p.position(), new Net.Scene(-1_000_000 - p.getId(), Net.ABSORB, ring.ordinal(), p.getId(), 1, p.position(), p.position()));
+        if (again) {
+            Progress.gain(p, ring, Levels.RING);
+            p.sendSystemMessage(Component.translatable("ascension.ring.xp", Component.translatable("ascension.ring." + ring.id()).withStyle(s -> s.withColor(ring.colorA)), Levels.RING).withStyle(ChatFormatting.GRAY));
+            if (!p.getAbilities().instabuild) stack.shrink(1);
+            return InteractionResultHolder.consume(stack);
+        }
         Progress.set(p, have + 1);
-        Net.near(p.serverLevel(), p.position(), new Net.Scene(-1_000_000 - p.getId(), Net.ABSORB, ring.ordinal(), p.getId(), p.position(), p.position()));
         p.sendSystemMessage(Component.translatable("ascension.unlocked", Component.translatable("ascension.skill." + ring.id()).withStyle(s -> s.withColor(ring.colorA).withBold(true)))
             .append(" ").append(Component.translatable("ascension.unlocked.keys", Component.keybind("key.ascension.cast"), Component.keybind("key.ascension.wheel")).withStyle(ChatFormatting.GRAY)));
         if (!p.getAbilities().instabuild) stack.shrink(1);
@@ -56,6 +63,7 @@ public final class RingItem extends Item {
             if (original != null) {
                 ItemStack prize = new ItemStack(original);
                 p.sendSystemMessage(Component.translatable("ascension.complete").withStyle(ChatFormatting.GOLD, ChatFormatting.BOLD));
+                p.sendSystemMessage(Component.translatable("ascension.whisper").withStyle(ChatFormatting.DARK_PURPLE, ChatFormatting.ITALIC));
                 // De hand is net leeg: Minecraft zet het resultaat daarin terug, dus geef de prijs langs die weg.
                 if (stack.isEmpty()) return InteractionResultHolder.consume(prize);
                 if (!p.getInventory().add(prize)) p.drop(prize, false);

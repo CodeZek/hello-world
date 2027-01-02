@@ -10,12 +10,15 @@ RINGS = ['storm', 'flame', 'tide', 'frost', 'stone', 'wind', 'sun', 'shadow', 'v
 COL = {'storm': (0x59D9FF, 0xE8FBFF), 'flame': (0xFF5A14, 0xFFD36B), 'tide': (0x1FA8E0, 0xB8FFF4), 'frost': (0x8FD8FF, 0xFFFFFF),
        'stone': (0xC98A3C, 0xFFE0A0), 'wind': (0x6CF2A8, 0xF0FFF4), 'sun': (0xFFB321, 0xFFF6D0), 'shadow': (0x8A3DFF, 0xFF4D88),
        'void': (0xC22BFF, 0xFF9A4D), 'eternity': (0xFFC94A, 0xFFFFFF)}
+TEN = [COL[r] for r in RINGS]
+COL['first'] = (0xFFE2A0, 0xFFFFFF)
 # harnas, sierrand, stof, donker
 PAL = {'storm': ((48, 62, 96), (206, 176, 96), (30, 52, 120), (26, 28, 40)), 'flame': ((120, 26, 20), (214, 150, 60), (46, 12, 12), (30, 20, 20)),
        'tide': ((24, 92, 104), (196, 140, 84), (14, 58, 92), (18, 34, 44)), 'frost': ((168, 196, 222), (110, 136, 190), (222, 236, 250), (62, 78, 112)),
        'stone': ((112, 100, 88), (170, 120, 62), (72, 52, 38), (62, 56, 52)), 'wind': ((206, 220, 208), (72, 148, 104), (38, 104, 78), (52, 62, 58)),
        'sun': ((236, 226, 204), (232, 176, 52), (196, 62, 36), (92, 74, 52)), 'shadow': ((36, 32, 48), (112, 70, 160), (22, 16, 32), (16, 14, 22)),
-       'void': ((48, 26, 72), (186, 96, 190), (26, 12, 44), (18, 10, 28)), 'eternity': ((150, 26, 30), (244, 196, 82), (96, 12, 24), (40, 22, 22))}
+       'void': ((48, 26, 72), (186, 96, 190), (26, 12, 44), (18, 10, 28)), 'eternity': ((150, 26, 30), (244, 196, 82), (96, 12, 24), (40, 22, 22)),
+       'first': ((34, 32, 42), (236, 214, 158), (226, 220, 206), (20, 18, 26))}
 
 
 def rgb(c): return (c >> 16 & 255, c >> 8 & 255, c & 255)
@@ -68,7 +71,8 @@ class Model:
 
 def paint(base, glow, u, v, w, h, d, mat, ring):
     armor, trim, cloth, dark = PAL[ring]
-    ga, gb = map(rgb, COL[ring])
+    ga, gb = map(rgb, TEN[int(mat[4:])] if mat[4:].isdigit() else COL[ring])
+    if mat[4:].isdigit(): mat = 'glow'
     tone = dict(armor=armor, trim=trim, cloth=cloth, dark=dark, helm=armor, metal=(168, 174, 190), glow=ga, seam=armor, robe=cloth, blade=(190, 198, 214),
                 stone=(104, 98, 92), crystal=tuple((a + 255) // 2 for a in ga), face=dark).get(mat, armor)
     rnd = random.Random(f'{ring}{u}{v}')
@@ -260,6 +264,26 @@ def build():
     m.bone('spin2', 'body', 0, -15, 8.5)
     for i in range(10): m.bone(f'orb{i}', 'spin2', 0, 0, 0, 0, 0, i * 36); m.box(f'orb{i}', -1.5, -24.5, -.5, 3, 3, 1, 'trim'); m.box(f'orb{i}', -.5, -23.5, -.8, 1, 1, 1, 'glow', .3)
     out.append(m)
+    # 11 De Eerste Drager: obsidiaan en witgoud, een kroon van tien kleuren, twee geestarmen en zwevende klingen
+    m = humanoid('first', legs=False, robe=True)
+    m.box('head', -4.2, -8.6, -4.2, 8.4, 2, 8.4, 'trim'); m.box('head', -1, -12, -4.4, 2, 5, 1, 'glow'); m.box('head', -4, -2.5, -4, 8, 3, 7, 'armor', .1)
+    for i in range(10):
+        a = (i - 4.5) * 27; x, z = 3.9 * math.sin(math.radians(a)), -3.9 * math.cos(math.radians(a)); h = 4 + (3 if i in (4, 5) else 1.5 if i % 2 else 0)
+        m.bone(f'crown{i}', 'head', x, -8, z, 12 * math.cos(math.radians(a)), 0, a * .2); m.box(f'crown{i}', -.5, -h, -.5, 1, h, 1, 'trim'); m.box(f'crown{i}', -.5, -h - 1.5, -.5, 1, 2, 1, f'glow{i}', .15)
+    for s, n in ((-1, 'r'), (1, 'l')):
+        m.box(n + '_arm', -3.9 if s < 0 else -3.1, -4, -4, 7, 3, 8, 'trim')
+        for i in range(3): m.bone(f'pl_{n}{i}', n + '_arm', s * (2.2 + i * 1.1), -2.6 + i * 1.4, 0, 0, 0, s * (38 + i * 20)); m.box(f'pl_{n}{i}', -1, -7 + i, -2.5, 1, 7 - i, 5, 'armor'); m.box(f'pl_{n}{i}', -1.2, -7.6 + i, -1, 1, 2, 2, 'glow')
+        for i in range(5): m.box(n + '_fore', -2.7, .1 + i * 1.35, -2.7, 5.4, .9, 5.4, f'glow{i * 2 + (s > 0)}')
+        m.bone(n + '_arm2', 'body', s * 6, -7, 2, 0, 0, s * 34); m.box(n + '_arm2', -1.5, 0, -1.5, 3, 7, 3, 'armor'); m.box(n + '_arm2', -2, 5.5, -2, 4, 1, 4, 'trim')
+        m.bone(n + '_fore2', n + '_arm2', 0, 7, 0, -58); m.box(n + '_fore2', -1.5, 0, -1.5, 3, 7, 3, 'dark'); m.box(n + '_fore2', -2, 2, -2, 4, 1, 4, 'glow', .1); m.box(n + '_fore2', -1, 7, -1, 2, 3, 1, 'trim')
+        m.bone('sway_' + n, 'body', s * 4.6, -11, 3.6, 10, 0, -s * 16); m.box('sway_' + n, -2, 0, 0, 4, 25, 1, 'cloth')
+    sword(m, 'r_wpn', 25, 3); m.box('r_wpn', -.5, -.5, -27, 1, 1, 24, 'glow', .12)
+    m.box('r_wpn', -1, -4, -3.5, 2, 8, 1, 'trim')
+    for i in range(3): m.box('body', -3.2 + i * .6, -8.2 + i * 2, -3.6, 6.4 - i * 1.2, 1, 1, 'trim')
+    for i, a in enumerate((-68, -42, 42, 68)):
+        m.bone(f'float{i}', 'body', 0, -9, 7, -12, 0, a); m.box(f'float{i}', -1, -23, 0, 2, 11, 1, 'blade'); m.box(f'float{i}', -1.5, -13, -.3, 3, 1, 1.6, 'trim'); m.box(f'float{i}', -.5, -24, 0, 1, 12, 1, f'glow{i * 3}', .12)
+    m.bone('sway_t', 'sway_robe', 0, 12, 0); m.box('sway_t', -5, 0, -3.5, 10, 6, 7, 'cloth')
+    out.append(m)
     for m in out: m.save()
 
 
@@ -294,6 +318,33 @@ def icons():
         Image.fromarray((o * 255).astype('uint8'), 'RGBA').save(f'{d}/ring_{ring}.png')
         json.dump({'parent': 'item/generated', 'textures': {'layer0': f'tenrings_ascension:item/ring_{ring}'}}, open(f'{A}/models/item/ring_{ring}.json', 'w'))
         json.dump({'parent': 'item/template_spawn_egg'}, open(f'{A}/models/item/guardian_{ring}_spawn_egg.json', 'w'))
+    # Hart van de Eerste: een lichtende kern in gekruiste ringen met tien kleuren
+    N = 128; im = np.zeros((N, N, 4)); z = np.full((N, N), -9.0)
+    for turn, tip in ((.5, 1.15), (-.5, 1.15), (0, .25)):
+        for u in np.linspace(0, 2 * math.pi, 1500):
+            for v in np.linspace(0, 2 * math.pi, 26):
+                R, r = 1, .085; cv, sv = math.cos(v), math.sin(v); p = np.array([math.cos(u) * (R + r * cv), r * sv, math.sin(u) * (R + r * cv)]); q = np.array([math.cos(u) * cv, sv, math.sin(u) * cv])
+                def turnit(w):
+                    c, s_ = math.cos(tip), math.sin(tip); w = np.array([w[0], w[1] * c - w[2] * s_, w[1] * s_ + w[2] * c]); c, s_ = math.cos(turn * 1.6), math.sin(turn * 1.6)
+                    return np.array([w[0] * c - w[1] * s_, w[0] * s_ + w[1] * c, w[2]])
+                p, q = turnit(p), turnit(q); i, j = int(N / 2 + p[0] * N * .43), int(N / 2 - p[1] * N * .43)
+                if z[j, i] < p[2]:
+                    z[j, i] = p[2]; col = np.array(rgb(TEN[int(u / 2 / math.pi * 10) % 10][0])) / 255; l = max(0, q @ np.array([.4, .75, .53])); im[j, i] = [*np.clip(col * (.45 + .8 * l) + l ** 12 * .6, 0, 1), 1]
+    for j in range(N):
+        for i in range(N):
+            r = math.hypot(i - 63.5, j - 63.5) / 27
+            if r < 1 and z[j, i] < math.sqrt(1 - r * r) * .5: k = 1 - r * r; im[j, i] = [1, .80 + .20 * k, .48 + .52 * k ** .7, 1]
+    small = np.zeros((32, 32, 4)); k = N // 32
+    for j in range(32):
+        for i in range(32):
+            q = im[j * k:(j + 1) * k, i * k:(i + 1) * k].reshape(-1, 4); w = q[:, 3].sum()
+            if w > k * k * .35: small[j, i] = [*(q[:, :3].sum(0) / w), 1]
+    o = small.copy()
+    for j in range(32):
+        for i in range(32):
+            if small[j, i, 3] == 0 and any(0 <= j + y < 32 and 0 <= i + x < 32 and small[j + y, i + x, 3] for x, y in ((1, 0), (-1, 0), (0, 1), (0, -1))): o[j, i] = [.16, .12, .08, 1]
+    Image.fromarray((o * 255).astype('uint8'), 'RGBA').save(f'{d}/first_heart.png')
+    json.dump({'parent': 'item/generated', 'textures': {'layer0': 'tenrings_ascension:item/first_heart'}}, open(f'{A}/models/item/first_heart.json', 'w'))
     g = Image.new('RGBA', (32, 32))
     for j in range(32):
         for i in range(32):
@@ -325,6 +376,15 @@ def sounds():
     x = t(2.2); snd['chime'] = hall(sum(np.sin(phase(f + 0 * x)) * np.exp(-x * dcy) * a for f, a, dcy in ((392, .5, 2), (587, .35, 2.4), (1046, .25, 3.2), (1571, .16, 4), (2637, .1, 6))), 2, .35)
     x = t(2.6); snd['time_stop'] = hall(np.tanh(np.sin(phase(520 * np.exp(-x * 2.6) + 28)) * np.exp(-x * 1.1) * 1.4 + band(rng.standard_normal(len(x)), 200, 3000) * np.exp(-x * 5)) + sum(np.exp(-((x - c) * 130) ** 2) * np.sin(x * 9000) * .5 for c in (1.0, 1.5, 2.0)), 1.6, .3)
     x = t(.7); snd['slash'] = hall((band(rng.standard_normal(len(x)), 1800, 11000) * np.exp(-((x - .09) * 16) ** 2) * 2.4 + np.sin(phase(3100 - 1500 * x)) * np.exp(-x * 13) * .35), .8, .22)
+    # fusie: twee tonen schuiven naar elkaar en klappen na 1,5 s samen; ascend: een stijgend koor met een slag op 3 s
+    x = t(3.0); k = np.clip(x / 1.5, 0, 1); pre = (x < 1.5); post = np.clip(x - 1.5, 0, None)
+    duo = (np.sin(phase(150 + 180 * k ** 2)) + np.sin(phase(620 - 290 * k ** 2)) + .4 * np.sin(phase(305 + 360 * k ** 2))) * k ** 1.3 * (.7 + .3 * np.sin(phase(6 + 26 * k))) * .45 + band(rng.standard_normal(len(x)), 900, 8000) * k ** 3 * .9
+    hit = np.sin(phase(38 + 110 * np.exp(-post * 10))) * np.exp(-post * 2.6) * 1.5 + band(rng.standard_normal(len(x)), 1200, 9000) * np.exp(-post * 9) * 1.3 + sum(np.sin(phase(f + 0 * x)) * np.exp(-post * 2.2) * .22 for f in (330, 495, 660, 990))
+    snd['fusion'] = hall(np.tanh(np.where(pre, duo, hit)), 1.8, .32)
+    x = t(5.5); k = np.clip(x / 3, 0, 1); post = np.clip(x - 3, 0, None)
+    choir = sum(np.sin(phase(f * (1 + .004 * np.sin(x * (4.1 + i))) * (1 + .5 * k ** 3))) * a for i, (f, a) in enumerate(((98, .5), (147, .4), (196, .35), (294, .25), (392, .2), (588, .12)))) * k ** 1.5 * .8 + band(rng.standard_normal(len(x)), 500, 7000) * k ** 4 * 1.2
+    bloom = np.sin(phase(34 + 100 * np.exp(-post * 8))) * np.exp(-post * 1.9) * 1.4 + band(rng.standard_normal(len(x)), 1000, 9000) * np.exp(-post * 7) * 1.3 + sum(np.sin(phase(f * (1 + .003 * np.sin(x * (5 + i))))) * np.exp(-post * .9) * .2 for i, f in enumerate((196, 294, 392, 494, 588, 784)))
+    snd['ascend'] = hall(np.tanh(np.where(x < 3, choir, bloom)) * np.clip((5.5 - x) * 2, 0, 1), 2, .38)
     for name, y in snd.items():
         y = (y / np.abs(y).max() * .9 * 32767).astype('<i2')
         with tempfile.NamedTemporaryFile(suffix='.wav', delete=False) as f: tmp = f.name
@@ -355,6 +415,19 @@ def texts():
         'ascension.unlocked': ('Skill unlocked: %s.', 'Skill ontgrendeld: %s.'), 'ascension.unlocked.keys': ('Press %s to use it, %s to choose a ring.', 'Druk op %s om hem te gebruiken, op %s om een ring te kiezen.'), 'ascension.complete': ('All ten rings are yours. The Ten Rings awaken.', 'Alle tien de ringen zijn van jou. De Ten Rings ontwaken.'),
         'ascension.gong.use': ('Right-click: summon the next guardian', 'Rechtsklik: roep de volgende bewaker op'), 'ascension.gong.pick': ('Sneak + right-click: choose a guardian', 'Sluipen + rechtsklik: kies een bewaker'), 'ascension.gong.picked': ('The gong calls: %s', 'De gong roept: %s'), 'ascension.gong.peaceful': ('Guardians do not answer on Peaceful.', 'Bewakers komen niet op Vredig.'),
         'ascension.gong.busy': ('A guardian is already here.', 'Er is al een bewaker in de buurt.'), 'ascension.gong.space': ('Not enough open space ahead of you.', 'Er is te weinig open ruimte voor je.'), 'ascension.command.rings': ('Rings: %s', 'Ringen: %s')}
+    base.update({
+        'item.tenrings_ascension.first_heart': ('Heart of the First', 'Hart van de Eerste'), 'entity.tenrings_ascension.guardian_first': ('Tianming, the First Bearer', 'Tianming, de Eerste Drager'), 'ascension.name.first': ('Tianming', 'Tianming'),
+        'ascension.title.first': ('Every ring you wear was his.', 'Elke ring die jij draagt, was ooit van hem.'), 'ascension.skill.first': ('Judgement of the First', 'Oordeel van de Eerste'),
+        'ascension.skill.deluge': ('Thunder Deluge', 'Onweersvloed'), 'ascension.skill.firestorm': ('Phoenix Firestorm', 'Vuurtornado'), 'ascension.skill.glacier': ('Falling Glacier', 'Hemelgletsjer'), 'ascension.skill.eclipse': ('Total Eclipse', 'Totale Eclips'), 'ascension.skill.endtime': ('End of Time', 'Einde der Tijden'),
+        'ascension.combo': ('Combo ready', 'Combo klaar'), 'ascension.combo.with': ('Combo with %s: %s', 'Combo met %s: %s'), 'ascension.combo.locked': ('Combo: earn more rings', 'Combo: verdien eerst meer ringen'),
+        'ascension.level': ('Level %s', 'Level %s'), 'ascension.level.up': ('%s reached level %s: more damage, shorter cooldown.', '%s is nu level %s: meer schade, kortere cooldown.'), 'ascension.level.max': ('%s mastered (level %s): its skill takes its final form.', '%s is meester (level %s): de skill krijgt zijn sterkste vorm.'),
+        'ascension.form': ('Ascended', 'Ascended'), 'key.ascension.form': ('Ascended form', 'Ascended-vorm'), 'ascension.form.locked': ('Only the heart of the First Bearer unlocks this form.', 'Alleen het hart van de Eerste Drager ontgrendelt deze vorm.'), 'ascension.form.end': ('The Ascended form fades.', 'De Ascended-vorm dooft uit.'),
+        'ascension.phase.2': ('The Second Life', 'Het Tweede Leven'), 'ascension.phase.2.line': ('He fuses what you kept apart.', 'Hij smelt samen wat jij gescheiden hield.'), 'ascension.phase.3': ('The Last Life', 'Het Laatste Leven'), 'ascension.phase.3.line': ('All ten. At once.', 'Alle tien. Tegelijk.'),
+        'ascension.ring.again': ('Right-click: +15 ring experience', 'Rechtsklik: +15 ringervaring'), 'ascension.ring.xp': ('%s: +%s experience', '%s: +%s ervaring'), 'ascension.ring.full': ('This ring has already reached level 5.', 'Deze ring is al level 5.'),
+        'ascension.whisper': ('The gong trembles. Something older than the rings has heard you.', 'De gong trilt. Iets dat ouder is dan de ringen heeft je gehoord.'),
+        'ascension.heart.form': ('Right-click: unlock the Ascended form', 'Rechtsklik: ontgrendel de Ascended-vorm'), 'ascension.heart.again': ('Right-click: +%s experience for every ring', 'Rechtsklik: +%s ervaring voor elke ring'), 'ascension.heart.early': ('The heart only answers a bearer of all ten rings.', 'Het hart luistert alleen naar een drager van alle tien de ringen.'),
+        'ascension.heart.full': ('Every ring has already reached level 5.', 'Alle ringen zijn al level 5.'), 'ascension.heart.xp': ('All rings: +%s experience', 'Alle ringen: +%s ervaring'), 'ascension.form.unlocked': ('The Ascended form is yours. Press %s to transform.', 'De Ascended-vorm is van jou. Druk op %s om te transformeren.'),
+        'ascension.command.levels': ('Ring levels: %s', 'Ringlevels: %s')})
     for col, lang in enumerate(('en_us', 'nl_nl')):
         o = {k: v[col] for k, v in base.items()}
         for r, n in names.items():

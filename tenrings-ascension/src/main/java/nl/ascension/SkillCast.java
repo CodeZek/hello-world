@@ -38,37 +38,49 @@ public final class SkillCast {
     final LivingEntity caster;
     final RingType ring;
     final Vec3 origin, target;
+    final int rank;
+    private final float power;
     private int age;
     private int impact;
+    private boolean hit;
 
-    private SkillCast(LivingEntity caster, RingType ring, Vec3 target) {
+    private SkillCast(LivingEntity caster, RingType ring, Vec3 target, int rank, float power) {
         this.level = (ServerLevel) caster.level();
         this.caster = caster;
         this.ring = ring;
         this.origin = caster.position();
         this.target = target;
+        this.rank = rank;
+        this.power = power;
     }
 
     static void request(ServerPlayer p, RingType ring) {
-        if (!p.isAlive() || p.isSpectator() || p.isPassenger() || p.isSleeping() || busy(p)) return;
+        if (!p.isAlive() || p.isSpectator() || p.isPassenger() || p.isSleeping() || busy(p) || Ascended.transforming(p)) return;
         if (Progress.get(p) <= ring.ordinal()) {
             p.displayClientMessage(Component.translatable("ascension.locked"), true);
             return;
         }
-        int wait = Progress.cooldown(p, ring);
+        int wait = Progress.cooldown(p, ring.ordinal());
         if (wait > 0) {
             p.displayClientMessage(Component.translatable("ascension.cooldown", (wait + 19) / 20), true);
             return;
         }
-        Progress.startCooldown(p, ring);
-        start(p, ring, aim(p));
+        // Kort na de partner-ring smelten de twee samen tot één grotere skill.
+        RingType fusion = Progress.combo(p, ring), cast = fusion == null ? ring : fusion;
+        Progress.closeCombo(p);
+        Progress.startCooldown(p, ring, cast.duration);
+        if (fusion != null) Progress.startCooldown(p, ring.partner(), cast.duration);
+        int level = Progress.level(p, cast);
+        boolean form = Ascended.active(p);
+        // In de Ascended-vorm zie je altijd de meesterversie.
+        start(p, cast, aim(p), form ? Levels.MAX : level, Levels.damage(level) * (form ? Ascended.POWER : 1));
     }
 
-    static SkillCast start(LivingEntity caster, RingType ring, Vec3 target) {
-        SkillCast c = new SkillCast(caster, ring, target);
+    static SkillCast start(LivingEntity caster, RingType ring, Vec3 target, int rank, float power) {
+        SkillCast c = new SkillCast(caster, ring, target, rank, power);
         ACTIVE.add(c);
         caster.setDeltaMovement(Vec3.ZERO);
-        Net.near(c.level, c.origin, new Net.Scene(c.id, ring.ordinal(), ring.ordinal(), caster.getId(), c.origin, target));
+        Net.near(c.level, c.origin, new Net.Scene(c.id, ring.ordinal(), ring.ordinal(), caster.getId(), rank, c.origin, target));
         return c;
     }
 
@@ -152,11 +164,25 @@ public final class SkillCast {
                 abort(c.caster);
             } else if (++c.age > c.ring.duration) {
                 ACTIVE.remove(c);
+                c.finish();
             } else {
                 c.advance();
             }
         }
         Hazards.tick();
+    }
+
+    /** Na de film: ervaring voor de ring en, na een gewone skill, de kans op een combo. */
+    private void finish() {
+        if (!(caster instanceof ServerPlayer p)) return;
+        if (ring.fused()) {
+            int xp = hit ? Levels.FUSION : Levels.CAST;
+            Progress.gain(p, ring.left, xp);
+            Progress.gain(p, ring.right, xp);
+        } else {
+            Progress.gain(p, ring, hit ? Levels.HIT : Levels.CAST);
+            Progress.openCombo(p, ring);
+        }
     }
 
     private void advance() {
@@ -167,11 +193,12 @@ public final class SkillCast {
 
         // Doelwitten van een speler staan in de ban van de ringen tot de laatste klap valt.
         if (player && age > 8 && age <= last) {
-            double reach = ring == RingType.ETERNITY ? 36 : ring.radius * 1.5;
+            boolean pull = ring == RingType.WIND || ring == RingType.VOID || ring == RingType.FIRESTORM || ring == RingType.ENDTIME;
+            double reach = ring == RingType.ETERNITY || ring == RingType.ENDTIME ? 36 : ring.radius * 1.5;
             for (LivingEntity v : victims(reach)) {
                 hold(v);
-                double rise = ring == RingType.WIND && age > 40 ? 0.16 : ring == RingType.VOID && age > 50 ? 0.10 : 0;
-                if (ring == RingType.VOID || ring == RingType.WIND) {
+                double rise = !pull || age < 50 ? 0 : ring == RingType.WIND || ring == RingType.FIRESTORM ? 0.16 : 0.10;
+                if (pull) {
                     Vec3 in = target.add(0, 3, 0).subtract(v.position());
                     double f = Math.min(1, in.horizontalDistance() / 4) * 0.35;
                     v.setDeltaMovement(in.normalize().x * f, v.getY() > target.y + 7 ? 0 : rise, in.normalize().z * f);
@@ -180,12 +207,16 @@ public final class SkillCast {
                     v.setDeltaMovement(0, Math.min(0, v.getDeltaMovement().y), 0);
                 }
             }
-        } else if (!player && ring == RingType.VOID && age > 40 && age < last) {
+        } else if (!player && (ring == RingType.VOID || ring == RingType.ENDTIME) && age > 40 && age < last) {
             for (LivingEntity v : victims(ring.radius * 1.6)) {
                 Vec3 in = target.subtract(v.position());
                 v.push(in.normalize().x * 0.045, 0, in.normalize().z * 0.045);
                 v.hurtMarked = true;
             }
+        }
+        // De Eerste Drager laat alle tien de ringen na elkaar los.
+        if (ring == RingType.FIRST && caster instanceof RingGuardian g && g.getTarget() != null && age >= 48 && (age - 48) % 14 == 0 && (age - 48) / 14 < 10) {
+            Hazards.pattern(g, g.getTarget(), RingType.ALL[(age - 48) / 14], false);
         }
         while (impact < ring.impacts.length && ring.impacts[impact] <= age) strike(impact++);
     }
@@ -199,10 +230,11 @@ public final class SkillCast {
     private void strike(int n) {
         boolean last = n == ring.impacts.length - 1;
         boolean player = caster instanceof Player;
-        float total = player ? ring.skillDamage * Config.SKILL_DAMAGE.get().floatValue() : ring.damage * 2.4F * Config.BOSS_DAMAGE.get().floatValue();
+        float total = player ? ring.skillDamage * power * Config.SKILL_DAMAGE.get().floatValue() : ((RingGuardian) caster).ring.damage * 2.4F * Config.BOSS_DAMAGE.get().floatValue();
         for (LivingEntity v : victims(ring.radius)) {
             v.invulnerableTime = 0;
             if (v.hurt(source(caster), total * ring.share(n))) {
+                hit = true;
                 afflict(ring, v, last ? 1 : 0);
                 if (last && !(v instanceof RingGuardian)) {
                     Vec3 away = v.position().subtract(target).multiply(1, 0, 1).normalize();
@@ -219,6 +251,11 @@ public final class SkillCast {
 
     /** Het elementeffect van een ring. */
     static void afflict(RingType ring, LivingEntity v, int power) {
+        if (ring.fused()) {
+            afflict(ring.left, v, power);
+            afflict(ring.right, v, power);
+            return;
+        }
         switch (ring) {
             case STORM -> v.addEffect(new MobEffectInstance(MobEffects.WEAKNESS, 80, power));
             case FLAME -> v.setSecondsOnFire(4 + 3 * power);
@@ -236,13 +273,14 @@ public final class SkillCast {
             case SHADOW -> v.addEffect(new MobEffectInstance(v instanceof Player ? MobEffects.DARKNESS : MobEffects.BLINDNESS, 60));
             case VOID -> v.addEffect(new MobEffectInstance(MobEffects.WITHER, 80, power));
             case ETERNITY -> v.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, 60, 3));
+            default -> v.addEffect(new MobEffectInstance(MobEffects.WEAKNESS, 80, power));
         }
     }
 
     /** Tijdens je eigen skill kun je niet geraakt worden: je ziet immers de film. */
     @SubscribeEvent(priority = EventPriority.HIGH)
     public static void protect(LivingAttackEvent e) {
-        if (e.getEntity() instanceof ServerPlayer p && !e.getSource().is(net.minecraft.tags.DamageTypeTags.BYPASSES_INVULNERABILITY) && busy(p)) e.setCanceled(true);
+        if (e.getEntity() instanceof ServerPlayer p && !e.getSource().is(net.minecraft.tags.DamageTypeTags.BYPASSES_INVULNERABILITY) && (busy(p) || Ascended.transforming(p))) e.setCanceled(true);
     }
 
     @SubscribeEvent
